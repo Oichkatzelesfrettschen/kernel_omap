@@ -168,6 +168,7 @@ static struct sg_table *omap_tiler_map_dma(struct omap_tiler_info *info,
 						struct ion_buffer *buffer)
 {
 	struct sg_table *table;
+	struct scatterlist *sg;
 	int ret, i;
 
 	if (buffer->sg_table) {
@@ -194,10 +195,9 @@ static struct sg_table *omap_tiler_map_dma(struct omap_tiler_info *info,
 		return table;
 	}
 
-	for (i = 0; i < info->n_tiler_pages; i++) {
-		sg_set_page(table->sgl, phys_to_page(info->tiler_addrs[i]),
+	for_each_sg(table->sgl, sg, info->n_tiler_pages, i)
+		sg_set_page(sg, phys_to_page(info->tiler_addrs[i]),
 			    PAGE_SIZE, 0);
-	}
 	return table;
 }
 
