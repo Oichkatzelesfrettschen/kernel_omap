@@ -99,7 +99,7 @@ static inline bool needs_split(struct tiler1d_slot *slot)
 
 static struct tiler1d_slot *split_slots(struct tiler1d_slot *slot);
 static struct tiler1d_slot *merge_slots(struct tiler1d_slot *slot);
-static struct tiler1d_slot *alloc_tiler_slot(void);
+static struct tiler1d_slot *take_tiler_slot(void);
 
 static void unpin_tiler_blocks(struct list_head *slots)
 {
@@ -360,6 +360,7 @@ int dsscomp_gralloc_queue(struct dsscomp_setup_dispc_data *d,
 	u32 mgr_set_mask = 0;
 	u32 ovl_set_mask = 0;
 	struct tiler1d_slot *slot = NULL;
+	bool slot_unavailable = false;
 	u32 slot_used = 0;
 #ifdef CONFIG_DEBUG_FS
 	u32 ms = ktime_to_ms(ktime_get());
@@ -579,7 +580,21 @@ int dsscomp_gralloc_queue(struct dsscomp_setup_dispc_data *d,
 		if (!pas[i] || !oi->cfg.enabled)
 			goto skip_map1d;
 
+		if (!slot && slot_unavailable)
+			goto skip_buffer;
+
 		if (!slot) {
+			/*
+			 * dsscomp_gralloc_cb() takes mtx to return slots, so the
+			 * wait for a free slot runs with mtx released.
+			 */
+			if (down_timeout(&free_slots_sem, msecs_to_jiffies(100))) {
+				dev_warn(DEV(cdev), "could not obtain "
+							"tiler slot");
+				slot_unavailable = true;
+				goto skip_buffer;
+			}
+
 			mutex_lock(&mtx);
 			/* separate comp for tv means presentation mode */
 			if (d->num_mgrs == 1 && d->mgrs[0].ix == 1)
@@ -587,11 +602,12 @@ int dsscomp_gralloc_queue(struct dsscomp_setup_dispc_data *d,
 			else if (d->num_mgrs == 2)
 				presentation_mode = false;
 
-			slot = alloc_tiler_slot();
+			slot = take_tiler_slot();
 			if (IS_ERR_OR_NULL(slot)) {
 				dev_warn(DEV(cdev), "could not obtain "
 							"tiler slot");
 				slot = NULL;
+				slot_unavailable = true;
 				mutex_unlock(&mtx);
 				goto skip_buffer;
 			}
@@ -899,13 +915,11 @@ void dsscomp_gralloc_init(struct dsscomp_dev *cdev_)
 	}
 }
 
-static struct tiler1d_slot *alloc_tiler_slot(void)
+/* Called with mtx held and one free_slots_sem count already taken. */
+static struct tiler1d_slot *take_tiler_slot(void)
 {
 	struct tiler1d_slot *slot, *ret;
-	if (down_timeout(&free_slots_sem,
-			msecs_to_jiffies(100))) {
-		return ERR_PTR(-ETIME);
-	}
+
 	slot = list_first_entry(&free_slots, typeof(*slot), q);
 	if (presentation_mode && needs_split(slot)) {
 		ret = split_slots(slot);
