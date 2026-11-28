@@ -258,6 +258,8 @@ static int _rpmsg_omx_buffer_lookup(struct rpmsg_omx_instance *omx,
 		handle = (struct ion_handle *)buffer;
 		if (!ion_phys(omx->ion_client, handle, &paddr, &unused)) {
 			ret = _rpmsg_pa_to_da(omx, (phys_addr_t)paddr, va);
+			pr_info_ratelimited("rpmsg_omx probe: ion %lx pa 0x%08lx da 0x%08x ret %d\n",
+					    buffer, (unsigned long)paddr, *va, ret);
 			goto exit;
 		}
 
@@ -267,6 +269,10 @@ static int _rpmsg_omx_buffer_lookup(struct rpmsg_omx_instance *omx,
 			/* will not convert to virtual, pa is passed to remote
 			 * processor directly */
 			if (buf->page_list) {
+				pr_info_ratelimited("rpmsg_omx probe: page list %lx pa 0x%08x pages %d first 0x%08x\n",
+						    buffer, (u32)buf->page_list_pa,
+						    buf->n_pages,
+						    (u32)buf->page_list[0]);
 				*va = buf->page_list_pa;
 				ret = 0;
 				goto exit;

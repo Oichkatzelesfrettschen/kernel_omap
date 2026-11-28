@@ -40,6 +40,7 @@
 #include <linux/platform_data/lte_modem_bootloader.h>
 #include <plat/mcspi.h>
 #include <linux/i2c-gpio.h>
+#include <linux/workqueue.h>
 
 #include <mach/hardware.h>
 #include "mach/omap-secure.h"
@@ -1201,10 +1202,98 @@ static void __init tuna_init(void)
 #define TUNA_IPU_CARVEOUT_BASE	0xb3a00000
 #define TUNA_IPU_CARVEOUT_SIZE	(SZ_1M * 105)
 
+/*
+ * Test probe: the Ducati image's IPU_MEM_IOBUFS carveout spans pa
+ * 0xba300000-0xbfcfffff, which the IVA-HD reaches by physical address.
+ * The parts outside the 8 MiB VRAM are taken from the kernel, one word per
+ * stride is written with an address-derived pattern, and a work item
+ * reports and rewrites every changed word each 5 s.
+ */
+#define TUNA_IOBUFS_STRIDE	256
+static const struct {
+	phys_addr_t base;
+	unsigned long size;
+} tuna_iobufs_probe[] = {
+	{ 0xba300000, 0xbea00000 - 0xba300000 },
+	{ 0xbf200000, 0xbfd00000 - 0xbf200000 },
+};
+static void __iomem *tuna_iobufs_va[ARRAY_SIZE(tuna_iobufs_probe)];
+static unsigned long tuna_iobufs_hits;
+
+static u32 tuna_iobufs_pattern(phys_addr_t pa)
+{
+	return 0x5a000000 ^ (u32)pa;
+}
+
+static void tuna_iobufs_check(struct work_struct *work);
+static DECLARE_DELAYED_WORK(tuna_iobufs_work, tuna_iobufs_check);
+
+static void tuna_iobufs_check(struct work_struct *work)
+{
+	unsigned long changed = 0, off;
+	unsigned int r;
+
+	for (r = 0; r < ARRAY_SIZE(tuna_iobufs_probe); r++) {
+		if (!tuna_iobufs_va[r])
+			continue;
+		for (off = 0; off < tuna_iobufs_probe[r].size;
+		     off += TUNA_IOBUFS_STRIDE) {
+			phys_addr_t pa = tuna_iobufs_probe[r].base + off;
+			u32 want = tuna_iobufs_pattern(pa);
+			u32 got = __raw_readl(tuna_iobufs_va[r] + off);
+
+			if (got == want)
+				continue;
+			if (tuna_iobufs_hits < 64)
+				pr_err("iobufs probe: pa 0x%08x holds 0x%08x, wrote 0x%08x\n",
+				       (u32)pa, got, want);
+			tuna_iobufs_hits++;
+			changed++;
+			__raw_writel(want, tuna_iobufs_va[r] + off);
+		}
+	}
+	if (changed)
+		pr_err("iobufs probe: %lu changed words this pass, %lu total\n",
+		       changed, tuna_iobufs_hits);
+	schedule_delayed_work(&tuna_iobufs_work, 5 * HZ);
+}
+
+static int __init tuna_iobufs_probe_start(void)
+{
+	unsigned long off;
+	unsigned int r;
+
+	for (r = 0; r < ARRAY_SIZE(tuna_iobufs_probe); r++) {
+		tuna_iobufs_va[r] = ioremap_nocache(tuna_iobufs_probe[r].base,
+						    tuna_iobufs_probe[r].size);
+		if (!tuna_iobufs_va[r]) {
+			pr_err("iobufs probe: ioremap of 0x%08x failed\n",
+			       (u32)tuna_iobufs_probe[r].base);
+			continue;
+		}
+		for (off = 0; off < tuna_iobufs_probe[r].size;
+		     off += TUNA_IOBUFS_STRIDE)
+			__raw_writel(tuna_iobufs_pattern(tuna_iobufs_probe[r].base + off),
+				     tuna_iobufs_va[r] + off);
+		pr_info("iobufs probe: armed 0x%08x len 0x%lx stride %d\n",
+			(u32)tuna_iobufs_probe[r].base,
+			tuna_iobufs_probe[r].size, TUNA_IOBUFS_STRIDE);
+	}
+	wmb();
+	schedule_delayed_work(&tuna_iobufs_work, 5 * HZ);
+	return 0;
+}
+fs_initcall(tuna_iobufs_probe_start);
+
 static void __init tuna_reserve(void)
 {
+	unsigned int r;
+
 	omap_init_ram_size();
 	omap_ram_console_init(OMAP_RAM_CONSOLE_START_DEFAULT, OMAP_RAM_CONSOLE_SIZE_DEFAULT);
+	for (r = 0; r < ARRAY_SIZE(tuna_iobufs_probe); r++)
+		memblock_remove(tuna_iobufs_probe[r].base,
+				tuna_iobufs_probe[r].size);
 	omap_rproc_set_ipu_carveout(TUNA_IPU_CARVEOUT_BASE,
 				    TUNA_IPU_CARVEOUT_SIZE);
 	omap_rproc_reserve_cma(RPROC_CMA_OMAP4);
