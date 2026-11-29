@@ -505,8 +505,7 @@ static void twl6040_hs_jack_report(struct snd_soc_codec *codec,
 		state = report;
 
 	snd_soc_jack_report(jack, state, report);
-	if (&priv->hs_jack.sdev)
-		switch_set_state(&priv->hs_jack.sdev, !!state);
+	switch_set_state(&priv->hs_jack.sdev, !!state);
 
 	mutex_unlock(&priv->mutex);
 }
