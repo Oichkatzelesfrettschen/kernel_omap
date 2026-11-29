@@ -205,15 +205,15 @@ static int hdmi_audio_notifier_callback(struct notifier_block *nb,
 	if (state == OMAP_DSS_DISPLAY_ACTIVE) {
 		if (hdmi.active)
 			hdmi.dssdev->driver->audio_enable(hdmi.dssdev, false);
-			err = hdmi.dssdev->driver->audio_config(hdmi.dssdev,
-						&hdmi.iec, &hdmi.cea);
-			if (hdmi.active) {
-				omap_hwmod_set_slave_idlemode(hdmi.oh,
-						HWMOD_IDLEMODE_NO);
-				hdmi.dssdev->driver->audio_enable(hdmi.dssdev,
-									true);
-			}
+		err = hdmi.dssdev->driver->audio_config(hdmi.dssdev,
+					&hdmi.iec, &hdmi.cea);
+		if (hdmi.active) {
+			omap_hwmod_set_slave_idlemode(hdmi.oh,
+					HWMOD_IDLEMODE_NO);
+			hdmi.dssdev->driver->audio_enable(hdmi.dssdev,
+								true);
 		}
+	}
 	return err;
 }
 
