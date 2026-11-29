@@ -893,7 +893,8 @@ void dsscomp_gralloc_init(struct dsscomp_dev *cdev_)
 						slots[i].size);
 			if (!slots[i].page_map) {
 				pr_err("could not allocate page_map\n");
-				tiler_unpin(block_handle);
+				/* tiler_unpin() would keep the reservation */
+				tiler_release(block_handle);
 				break;
 			}
 			slots[i].id = i;
