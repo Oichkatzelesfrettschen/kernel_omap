@@ -3205,7 +3205,7 @@ static int dsi_vc_write_nosync_common(struct omap_dss_device *dssdev,
 		r = dsi_vc_send_short(dsidev, channel,
 				MIPI_DSI_GENERIC_SHORT_WRITE_0_PARAM, 0, 0);
 	} else if (len == 1) {
-#if defined(CONFIG_PANEL_NT71391_HYDIS) || defined(CONFIG_PANEL_S6E8AA0)
+#if defined(CONFIG_PANEL_NT71391_HYDIS)
 		u8 data_cmd = 0;
 		if(data[0] == MIPI_DSI_TURN_ON_PERIPHERAL)
 		r = dsi_vc_send_short(dsidev, channel,
