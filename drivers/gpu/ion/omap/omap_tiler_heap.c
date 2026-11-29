@@ -330,12 +330,14 @@ int omap_tiler_alloc(struct ion_heap *heap,
 	buffer->priv_virt = info;
 	sg_table = omap_tiler_map_dma(info, buffer);
 	if (IS_ERR(sg_table)) {
-		ret = PTR_ERR(sg_table);
 		pr_err("%s: failed to map DMA buffers\n", __func__);
-		/* the error path below frees info, so the buffer must not */
-		buffer->priv_virt = NULL;
+		/*
+		 * The handle is visible to other threads of this client, which
+		 * can share it, so the buffer keeps info and its final
+		 * omap_tiler_heap_free() performs the whole unwind.
+		 */
 		ion_free(client, handle);
-		goto err;
+		return PTR_ERR(sg_table);
 	}
 	buffer->sg_table = sg_table;
 	data->handle = handle;
@@ -365,9 +367,6 @@ static void omap_tiler_heap_free(struct ion_buffer *buffer)
 	struct omap_tiler_info *info = buffer->priv_virt;
 
 	omap_tiler_unmap_dma(buffer);
-	/* omap_tiler_alloc() detaches info when it fails after the handle */
-	if (!info)
-		return;
 	tiler_unpin(info->tiler_handle);
 	tiler_release(info->tiler_handle);
 
