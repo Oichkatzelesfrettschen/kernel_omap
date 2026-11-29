@@ -147,6 +147,7 @@ int omap_aess_write_event_generator(struct omap_aess *abe, u32 e)
 		break;
 	default:
 		omap_aess_dbg_error(abe, OMAP_ABE_ERR_API, ABE_BLOCK_COPY_ERR);
+		return -EINVAL;
 	}
 	omap_aess_reg_writel(abe, EVENT_GENERATOR_COUNTER, counter);
 	omap_aess_reg_writel(abe, EVENT_SOURCE_SELECTION, selection);
