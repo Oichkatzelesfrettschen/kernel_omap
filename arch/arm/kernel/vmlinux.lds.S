@@ -97,6 +97,13 @@ SECTIONS
 			__exception_text_end = .;
 			IRQENTRY_TEXT
 			TEXT_TEXT
+			/*
+			 * bcmdhd's BCMFASTPATH code; as an orphan, ld.lld
+			 * places it after .exit.text, inside the init region
+			 * that free_initmem() releases.
+			 */
+			*(.text.fastpath)
+			*(.text.fastpath_host)
 			SCHED_TEXT
 			LOCK_TEXT
 			KPROBES_TEXT
