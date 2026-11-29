@@ -141,18 +141,13 @@ config SND_OMAP_SOC_OMAP_ABE_TWL6040
 
 config SND_OMAP_SOC_TUNA
 	tristate "SoC Audio support for Tuna"
-	depends on MACH_TUNA
+	depends on MACH_TUNA && TWL6040_CORE
 	select SND_OMAP_SOC
-	select SND_OMAP_SOC_MCPDM
-	select SND_SOC_TWL6040
-	select SND_OMAP_SOC_ABE
-	select SND_OMAP_SOC_MCBSP
-	select SND_SOC_DMIC
-	select SND_OMAP_SOC_DMIC
+	select SND_OMAP_SOC_OMAP_ABE_TWL6040
 	help
 	  Say Y if you want to add support for SoC audio on the Samsung
 	  Galaxy Nexus (tuna) board with the TWL6040 codec and the OMAP4
-	  ABE.
+	  ABE. The board registers the omap-abe-twl6040 card.
 
 config SND_OMAP_SOC_OMAP_HDMI
 	tristate "SoC Audio support for Texas Instruments OMAP4/5 HDMI"
