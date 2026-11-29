@@ -119,15 +119,27 @@ static enum hrtimer_restart enter_lpm(struct hrtimer *timer) {
 
 static void update_host_wake_locked(int host_wake);
 
+/*
+ * Orders the first publication of bt_lpm.uport against host_wake_isr()
+ * recording HOST_WAKE before a port exists; taken inside the port lock
+ * here and alone in the ISR, so the two locks never nest the other way.
+ */
+static DEFINE_SPINLOCK(bt_lpm_publish_lock);
+
 void bcm_bt_lpm_exit_lpm_locked(struct uart_port *uport) {
 	if (!bt_lpm.uport) {
+		int host_wake;
+
+		spin_lock(&bt_lpm_publish_lock);
 		bt_lpm.uport = uport;
+		host_wake = bt_lpm.host_wake;
+		spin_unlock(&bt_lpm_publish_lock);
 		/*
 		 * host_wake_isr() only records the level until the port is
 		 * known; act on a HOST_WAKE the chip raised before this first
 		 * transmit.
 		 */
-		if (bt_lpm.host_wake) {
+		if (host_wake) {
 			bt_lpm.host_wake = 0;
 			update_host_wake_locked(1);
 		}
@@ -175,10 +187,13 @@ static irqreturn_t host_wake_isr(int irq, void *dev)
 	host_wake = gpio_get_value(BT_HOST_WAKE_GPIO);
 	irq_set_irq_type(irq, host_wake ? IRQF_TRIGGER_LOW : IRQF_TRIGGER_HIGH);
 
+	spin_lock_irqsave(&bt_lpm_publish_lock, flags);
 	if (!bt_lpm.uport) {
 		bt_lpm.host_wake = host_wake;
+		spin_unlock_irqrestore(&bt_lpm_publish_lock, flags);
 		return IRQ_HANDLED;
 	}
+	spin_unlock_irqrestore(&bt_lpm_publish_lock, flags);
 
 	spin_lock_irqsave(&bt_lpm.uport->lock, flags);
 	update_host_wake_locked(host_wake);
