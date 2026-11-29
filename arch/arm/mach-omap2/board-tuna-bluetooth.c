@@ -117,7 +117,21 @@ static enum hrtimer_restart enter_lpm(struct hrtimer *timer) {
 	return HRTIMER_NORESTART;
 }
 
+static void update_host_wake_locked(int host_wake);
+
 void bcm_bt_lpm_exit_lpm_locked(struct uart_port *uport) {
+	if (!bt_lpm.uport) {
+		bt_lpm.uport = uport;
+		/*
+		 * host_wake_isr() only records the level until the port is
+		 * known; act on a HOST_WAKE the chip raised before this first
+		 * transmit.
+		 */
+		if (bt_lpm.host_wake) {
+			bt_lpm.host_wake = 0;
+			update_host_wake_locked(1);
+		}
+	}
 	bt_lpm.uport = uport;
 
 	hrtimer_try_to_cancel(&bt_lpm.enter_lpm_timer);
