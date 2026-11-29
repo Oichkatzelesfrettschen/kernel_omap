@@ -23,6 +23,8 @@
 #include <linux/memblock.h>
 #include <linux/remoteproc.h>
 
+#include <asm/mach-types.h>
+
 #include <plat/common.h>
 #include <plat/omap_device.h>
 #include <plat/omap_hwmod.h>
@@ -395,6 +397,9 @@ static int __init omap_rproc_init(void)
 			} else if (omap_total_ram_size() <= SZ_256M){
 				omap4_rproc_data[i].firmware = "ducati-m3-core0_256MB.xem3";
 			}
+			/* The tuna vendor image ships the IPU firmware as ducati-m3.bin. */
+			if (machine_is_tuna())
+				omap4_rproc_data[i].firmware = "ducati-m3.bin";
 		}
 
 		ret = platform_device_add_data(pdev,
