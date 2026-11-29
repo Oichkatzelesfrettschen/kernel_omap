@@ -59,6 +59,30 @@ struct omap_abe_data {
 	int sub_mic_bias_gpio;
 };
 
+/*
+ * McBSP2 as bit and frame clock master for the modem link: the fclk
+ * (ABE_24M_FCLK) runs at 32 * 96 * rate and CLKGDV divides it by 96, so
+ * one frame carries two 16-bit slots.
+ */
+static int omap_abe_modem_mcbsp_master(struct snd_soc_dai *cpu_dai,
+				       unsigned int rate)
+{
+	int ret;
+
+	ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_I2S |
+				  SND_SOC_DAIFMT_NB_NF |
+				  SND_SOC_DAIFMT_CBS_CFS);
+	if (ret < 0)
+		return ret;
+
+	ret = snd_soc_dai_set_sysclk(cpu_dai, OMAP_MCBSP_SYSCLK_CLKS_FCLK,
+				     32 * 96 * rate, SND_SOC_CLOCK_IN);
+	if (ret < 0)
+		return ret;
+
+	return snd_soc_dai_set_clkdiv(cpu_dai, OMAP_MCBSP_CLKGDV, 96);
+}
+
 static int omap_abe_modem_hw_params(struct snd_pcm_substream *substream,
 	struct snd_pcm_hw_params *params)
 {
@@ -79,11 +103,16 @@ static int omap_abe_modem_hw_params(struct snd_pcm_substream *substream,
 	mcbsp = snd_soc_dai_get_drvdata(modem_rtd->cpu_dai);
 
 	if (!card_data->mcbsp_cfg) {
-		/* Set cpu DAI configuration */
-		ret = snd_soc_dai_set_fmt(modem_rtd->cpu_dai,
-					SND_SOC_DAIFMT_I2S |
-					SND_SOC_DAIFMT_NB_NF |
-					SND_SOC_DAIFMT_CBM_CFM);
+		struct omap_abe_twl6040_data *pdata = dev_get_platdata(card->dev);
+
+		if (pdata->modem_mcbsp_master)
+			ret = omap_abe_modem_mcbsp_master(modem_rtd->cpu_dai,
+							  params_rate(params));
+		else
+			ret = snd_soc_dai_set_fmt(modem_rtd->cpu_dai,
+						SND_SOC_DAIFMT_I2S |
+						SND_SOC_DAIFMT_NB_NF |
+						SND_SOC_DAIFMT_CBM_CFM);
 		if (ret < 0) {
 			dev_err(card->dev, "can't set Modem cpu DAI configuration\n");
 			return ret;

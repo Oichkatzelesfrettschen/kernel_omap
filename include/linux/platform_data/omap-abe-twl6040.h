@@ -52,6 +52,8 @@ struct omap_abe_twl6040_data {
 	bool	has_ext_mic_bias;
 	int	main_mic_bias_gpio;
 	int	sub_mic_bias_gpio;
+	/* The modem drives McBSP2 clocks unless the McBSP is its master */
+	bool	modem_mcbsp_master;
 };
 
 #endif /* _OMAP_ABE_TWL6040_H_ */

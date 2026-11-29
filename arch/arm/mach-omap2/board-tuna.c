@@ -493,6 +493,10 @@ static void tuna_audio_init(void)
 
 	omap_mux_init_signal("gpmc_a24.gpio_48", OMAP_PIN_OUTPUT | OMAP_MUX_MODE3);
 	omap_mux_init_signal("kpd_col3.gpio_171", OMAP_PIN_OUTPUT | OMAP_MUX_MODE3);
+
+	/* The Toro CDMA modem expects McBSP2 to drive the PCM clocks */
+	tuna_abe_audio_data.modem_mcbsp_master =
+		omap4_tuna_get_type() == TUNA_TYPE_TORO;
 }
 
 static struct i2c_board_info __initdata tuna_i2c2_boardinfo[] = {
