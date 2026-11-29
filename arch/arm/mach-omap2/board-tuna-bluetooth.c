@@ -91,12 +91,12 @@ static void set_wake_locked(int wake)
 		wake_unlock(&bt_lpm.wake_lock);
 
 	if (!wake_uart_enabled && wake)
-		omap_serial_ext_uart_enable(2);
+		omap_serial_ext_uart_enable(bt_lpm.uport->line);
 
 	gpio_set_value(BT_WAKE_GPIO, wake);
 
 	if (wake_uart_enabled && !wake)
-		omap_serial_ext_uart_disable(2);
+		omap_serial_ext_uart_disable(bt_lpm.uport->line);
 
 	wake_uart_enabled = wake;
 }
@@ -132,10 +132,10 @@ static void update_host_wake_locked(int host_wake)
 	if (host_wake) {
 		wake_lock(&bt_lpm.wake_lock);
 		if (!host_wake_uart_enabled)
-			omap_serial_ext_uart_enable(2);
+			omap_serial_ext_uart_enable(bt_lpm.uport->line);
 	} else  {
 		if (host_wake_uart_enabled)
-			omap_serial_ext_uart_disable(2);
+			omap_serial_ext_uart_disable(bt_lpm.uport->line);
 		// Take a timed wakelock, so that upper layers can take it.
 		// The chipset deasserts the hostwake lock, when there is no
 		// more data to send.
