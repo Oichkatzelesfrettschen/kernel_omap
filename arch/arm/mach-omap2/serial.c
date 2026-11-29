@@ -350,6 +350,7 @@ void __init omap_serial_init_port(struct omap_board_data *bdata,
 	omap_up.dma_rx_buf_size = info->dma_rx_buf_size;
 	omap_up.dma_rx_timeout = info->dma_rx_timeout;
 	omap_up.dma_rx_poll_rate = info->dma_rx_poll_rate;
+	omap_up.wake_peer = info->wake_peer;
 #ifdef CONFIG_DEBUG_LL
 	if (bdata->id == console_uart_id)
 		omap_up.autosuspend_timeout = -1;

@@ -970,6 +970,20 @@ static int serial_omap_set_wake(struct uart_port *port, unsigned int state)
 	return 0;
 }
 
+/*
+ * serial_core calls this with the port lock held before it starts a
+ * transmit, so the board raises the peer's wake line ahead of the first
+ * byte.
+ */
+static void serial_omap_wake_peer(struct uart_port *port)
+{
+	struct uart_omap_port *up = (struct uart_omap_port *)port;
+	struct omap_uart_port_info *pdata = up->pdev->dev.platform_data;
+
+	if (pdata->wake_peer)
+		pdata->wake_peer(port);
+}
+
 static void
 serial_omap_pm(struct uart_port *port, unsigned int state,
 	       unsigned int oldstate)
@@ -1283,6 +1297,7 @@ static struct uart_ops serial_omap_pops = {
 	.set_termios	= serial_omap_set_termios,
 	.pm		= serial_omap_pm,
 	.set_wake	= serial_omap_set_wake,
+	.wake_peer	= serial_omap_wake_peer,
 	.type		= serial_omap_type,
 	.release_port	= serial_omap_release_port,
 	.request_port	= serial_omap_request_port,

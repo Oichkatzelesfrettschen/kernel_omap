@@ -837,6 +837,7 @@ static struct omap_uart_port_info tuna_uart2_info __initdata = {
 	.dma_rx_poll_rate = 1,
 	.dma_rx_timeout = 3 * HZ,
 	.autosuspend_timeout = 0,
+	.wake_peer = bcm_bt_lpm_exit_lpm_locked,
 };
 
 static inline void __init board_serial_init(void)
