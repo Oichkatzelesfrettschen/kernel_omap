@@ -28,6 +28,7 @@
 #include <linux/usb/otg.h>
 #include <linux/i2c/twl.h>
 #include <linux/mfd/twl6040.h>
+#include <linux/platform_data/omap-abe-twl6040.h>
 #include <linux/regulator/machine.h>
 #include <linux/regulator/fixed.h>
 #include <linux/wl12xx.h>
@@ -268,9 +269,47 @@ static struct platform_device tuna_gpio_i2c5_device = {
 	}
 };
 
+/*
+ * The ABE card binds its SPDIF and DMIC links by the codec device names
+ * "spdif-dit" and "dmic-codec", so both devices take id -1.
+ */
 static struct platform_device tuna_spdif_dit_device = {
 	.name		= "spdif-dit",
-	.id		= 0,
+	.id		= -1,
+};
+
+static struct platform_device tuna_dmic_codec_device = {
+	.name		= "dmic-codec",
+	.id		= -1,
+};
+
+static struct platform_device tuna_hdmi_audio_codec_device = {
+	.name		= "hdmi-audio-codec",
+	.id		= -1,
+};
+
+static struct omap_abe_twl6040_data tuna_abe_audio_data = {
+	.card_name	= "Tuna",
+	.has_hs		= ABE_TWL6040_LEFT | ABE_TWL6040_RIGHT,
+	.has_hf		= ABE_TWL6040_LEFT | ABE_TWL6040_RIGHT,
+	.has_ep		= 1,
+	.has_abe	= 1,
+	.has_dmic	= 1,
+	.has_hsmic	= 1,
+	.has_mainmic	= 1,
+	.has_submic	= 1,
+	.has_afm	= ABE_TWL6040_LEFT | ABE_TWL6040_RIGHT,
+	/* sec_jack detects the headset; the card reports it as present */
+	.jack_detection	= 1,
+	.mclk_freq	= 38400000,
+};
+
+static struct platform_device tuna_abe_audio_device = {
+	.name		= "omap-abe-twl6040",
+	.id		= -1,
+	.dev		= {
+		.platform_data = &tuna_abe_audio_data,
+	},
 };
 
 static struct platform_device *tuna_devices[] __initdata = {
@@ -278,6 +317,9 @@ static struct platform_device *tuna_devices[] __initdata = {
 	&twl6030_madc_device,
 	&tuna_gpio_i2c5_device,
 	&tuna_spdif_dit_device,
+	&tuna_dmic_codec_device,
+	&tuna_hdmi_audio_codec_device,
+	&tuna_abe_audio_device,
 };
 
 /*
