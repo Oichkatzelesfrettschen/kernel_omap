@@ -87,7 +87,8 @@ static void set_wake_locked(int wake)
 {
 	bt_lpm.wake = wake;
 
-	if (!wake)
+	/* the wake lock also covers HOST_WAKE; keep it while the chip sends */
+	if (!wake && !bt_lpm.host_wake)
 		wake_unlock(&bt_lpm.wake_lock);
 
 	if (!wake_uart_enabled && wake)
