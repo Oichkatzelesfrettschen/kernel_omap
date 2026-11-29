@@ -104,7 +104,13 @@ static void set_wake_locked(int wake)
 static enum hrtimer_restart enter_lpm(struct hrtimer *timer) {
 	unsigned long flags;
 	spin_lock_irqsave(&bt_lpm.uport->lock, flags);
-	set_wake_locked(0);
+	/*
+	 * A transmit that ran while this callback waited for the port lock
+	 * re-armed the timer; hrtimer_try_to_cancel() cannot stop a running
+	 * callback, so the re-armed expiry owns lowering BT_WAKE.
+	 */
+	if (!hrtimer_is_queued(timer))
+		set_wake_locked(0);
 	spin_unlock_irqrestore(&bt_lpm.uport->lock, flags);
 
 	return HRTIMER_NORESTART;
