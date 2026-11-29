@@ -893,7 +893,7 @@ void dsscomp_gralloc_init(struct dsscomp_dev *cdev_)
 						slots[i].size);
 			if (!slots[i].page_map) {
 				pr_err("could not allocate page_map\n");
-				tiler_unpin(block_handle);
+				tiler_release(block_handle);
 				break;
 			}
 			slots[i].id = i;
@@ -1075,15 +1075,22 @@ static struct tiler1d_slot *split_slots(struct tiler1d_slot *slot)
 
 void dsscomp_gralloc_exit(void)
 {
-	struct tiler1d_slot *slot;
+	struct tiler1d_slot *slot, *n;
 
 #ifdef CONFIG_HAS_EARLYSUSPEND
 	unregister_early_suspend(&early_suspend_info);
 #endif
 
-	list_for_each_entry(slot, &free_slots, q) {
-		vfree(slot->page_map);
+	mutex_lock(&mtx);
+	/* tiler_unpin() keeps the reservation; tiler_release() returns it */
+	list_for_each_entry_safe(slot, n, &free_slots, q) {
 		tiler_unpin(slot->block_handle);
+		tiler_release(slot->block_handle);
+		retire_tiler_slot(slot);
 	}
-	INIT_LIST_HEAD(&free_slots);
+	/* let dsscomp_gralloc_init() rebuild the slots on the next probe */
+	ZERO(free_slots);
+	sema_init(&free_slots_sem, 0);
+	cdev = NULL;
+	mutex_unlock(&mtx);
 }
