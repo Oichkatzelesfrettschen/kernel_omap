@@ -468,6 +468,8 @@ static struct twl6040_codec_data twl6040_codec = {
 	.hf_left_step   = 0x1d,
 	.hf_right_step  = 0x1d,
 	.ep_step	= 0x0f,
+	/* sec_jack registers "h2w" on tuna */
+	.jack_switch_name = "twl6040_jack",
 };
 
 static struct twl6040_platform_data twl6040_data = {

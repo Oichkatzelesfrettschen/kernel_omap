@@ -203,6 +203,8 @@ struct twl6040_codec_data {
 	u16 hf_right_step;
 	u16 amic_bias_settle_ms;
 	int vddhf_uV;
+	/* switch class name for jack events; NULL keeps "h2w" */
+	const char *jack_switch_name;
 #ifdef CONFIG_MACH_OMAP_BN
 	int vddhf_gpo;
 	int lineout_gpio;

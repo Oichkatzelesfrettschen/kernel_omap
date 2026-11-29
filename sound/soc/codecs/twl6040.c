@@ -1408,8 +1408,9 @@ static int twl6040_probe(struct snd_soc_codec *codec)
 	}
 
 	jack = &priv->hs_jack;
-	/* "h2w" belongs to the board jack detector where one exists */
-	jack->sdev.name = "twl6040_jack";
+	/* a board whose own jack detector owns "h2w" names another switch */
+	jack->sdev.name = (pdata && pdata->jack_switch_name) ?
+			  pdata->jack_switch_name : "h2w";
 	ret = switch_dev_register(&jack->sdev);
 	if (ret) {
 		dev_err(codec->dev, "error registering switch device %d\n", ret);
