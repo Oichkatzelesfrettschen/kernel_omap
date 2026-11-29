@@ -1705,10 +1705,13 @@ static int s6e8aa0_power_on(struct omap_dss_device *dssdev)
 			{
 				/* DCS get_power_mode: 0x94 is booster on, sleep out, display on. */
 				u8 mode = 0;
+				int err = dsi_vc_dcs_read(dssdev, s6->channel1,
+							  0x0a, &mode, 1);
 
-				if (dsi_vc_dcs_read(dssdev, s6->channel1, 0x0a,
-						    &mode, 1) ||
-				    (mode & 0x94) != 0x94)
+				if (err)
+					dev_warn(&dssdev->dev,
+						 "power mode read failed: %d\n", err);
+				else if ((mode & 0x94) != 0x94)
 					dev_warn(&dssdev->dev,
 						 "panel did not wake: power mode 0x%02x\n",
 						 mode);
