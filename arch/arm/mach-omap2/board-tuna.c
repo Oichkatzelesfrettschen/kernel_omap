@@ -302,6 +302,9 @@ static struct omap_abe_twl6040_data tuna_abe_audio_data = {
 	/* sec_jack detects the headset; the card reports it as present */
 	.jack_detection	= 1,
 	.mclk_freq	= 38400000,
+	.has_ext_mic_bias	= 1,
+	.main_mic_bias_gpio	= 48,
+	.sub_mic_bias_gpio	= 171,
 };
 
 static struct platform_device tuna_abe_audio_device = {

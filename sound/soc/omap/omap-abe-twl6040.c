@@ -25,6 +25,7 @@
 #include <linux/mfd/twl6040.h>
 #include <linux/platform_data/omap-abe-twl6040.h>
 #include <linux/module.h>
+#include <linux/gpio.h>
 #include <linux/regulator/consumer.h>
 
 #include <sound/core.h>
@@ -54,6 +55,8 @@ struct omap_abe_data {
 	struct snd_soc_platform *abe_platform;
 	struct snd_soc_codec *twl6040_codec;
 	struct regulator *av_switch_reg;
+	int main_mic_bias_gpio;
+	int sub_mic_bias_gpio;
 };
 
 static int omap_abe_modem_hw_params(struct snd_pcm_substream *substream,
@@ -408,6 +411,31 @@ static const struct snd_kcontrol_new omap_abe_controls[] = {
 };
 #endif
 
+static int omap_abe_ext_mic_bias_event(int gpio, int event)
+{
+	if (gpio_is_valid(gpio))
+		gpio_set_value(gpio, SND_SOC_DAPM_EVENT_ON(event));
+	return 0;
+}
+
+static int omap_abe_ext_main_mic_bias_event(struct snd_soc_dapm_widget *w,
+					    struct snd_kcontrol *kcontrol,
+					    int event)
+{
+	struct omap_abe_data *card_data = snd_soc_card_get_drvdata(w->dapm->card);
+
+	return omap_abe_ext_mic_bias_event(card_data->main_mic_bias_gpio, event);
+}
+
+static int omap_abe_ext_sub_mic_bias_event(struct snd_soc_dapm_widget *w,
+					   struct snd_kcontrol *kcontrol,
+					   int event)
+{
+	struct omap_abe_data *card_data = snd_soc_card_get_drvdata(w->dapm->card);
+
+	return omap_abe_ext_mic_bias_event(card_data->sub_mic_bias_gpio, event);
+}
+
 /* OMAP ABE TWL6040 machine DAPM */
 static const struct snd_soc_dapm_widget twl6040_dapm_widgets[] = {
 	/* Outputs */
@@ -428,6 +456,12 @@ static const struct snd_soc_dapm_widget twl6040_dapm_widgets[] = {
 	SND_SOC_DAPM_MIC("Digital Mic 0", NULL),
 	SND_SOC_DAPM_MIC("Digital Mic 1", NULL),
 	SND_SOC_DAPM_MIC("Digital Mic 2", NULL),
+	SND_SOC_DAPM_SUPPLY("Ext Main Mic Bias", SND_SOC_NOPM, 0, 0,
+			    omap_abe_ext_main_mic_bias_event,
+			    SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
+	SND_SOC_DAPM_SUPPLY("Ext Sub Mic Bias", SND_SOC_NOPM, 0, 0,
+			    omap_abe_ext_sub_mic_bias_event,
+			    SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
 };
 
 static const struct snd_soc_dapm_route audio_map[] = {
@@ -453,9 +487,11 @@ static const struct snd_soc_dapm_route audio_map[] = {
 
 	{"MAINMIC", NULL, "Main Handset Mic"},
 	{"Main Handset Mic", NULL, "Main Mic Bias"},
+	{"Main Handset Mic", NULL, "Ext Main Mic Bias"},
 
 	{"SUBMIC", NULL, "Sub Handset Mic"},
 	{"Sub Handset Mic", NULL, "Main Mic Bias"},
+	{"Sub Handset Mic", NULL, "Ext Sub Mic Bias"},
 
 	{"AFML", NULL, "Line In"},
 	{"AFMR", NULL, "Line In"},
@@ -1483,11 +1519,35 @@ static __devinit int omap_abe_probe(struct platform_device *pdev)
 	card_data = devm_kzalloc(&pdev->dev, sizeof(*card_data), GFP_KERNEL);
 	if (card_data == NULL)
 		return -ENOMEM;
+	card_data->main_mic_bias_gpio = -EINVAL;
+	card_data->sub_mic_bias_gpio = -EINVAL;
 	snd_soc_card_set_drvdata(card, card_data);
 
+	if (pdata->has_ext_mic_bias) {
+		ret = gpio_request_one(pdata->main_mic_bias_gpio,
+				       GPIOF_OUT_INIT_LOW, "MAIN_MICBIAS_EN");
+		if (ret) {
+			dev_err(&pdev->dev, "main mic bias GPIO %d: %d\n",
+				pdata->main_mic_bias_gpio, ret);
+			return ret;
+		}
+		card_data->main_mic_bias_gpio = pdata->main_mic_bias_gpio;
+
+		ret = gpio_request_one(pdata->sub_mic_bias_gpio,
+				       GPIOF_OUT_INIT_LOW, "SUB_MICBIAS_EN");
+		if (ret) {
+			dev_err(&pdev->dev, "sub mic bias GPIO %d: %d\n",
+				pdata->sub_mic_bias_gpio, ret);
+			goto err_main_gpio;
+		}
+		card_data->sub_mic_bias_gpio = pdata->sub_mic_bias_gpio;
+	}
+
 	ret = snd_soc_register_card(card);
-	if (ret)
+	if (ret) {
 		dev_err(&pdev->dev, "snd_soc_register_card() failed: %d\n", ret);
+		goto err_sub_gpio;
+	}
 
 	card_data->av_switch_reg = regulator_get(&pdev->dev, "av-switch");
 	if (IS_ERR(card_data->av_switch_reg)) {
@@ -1495,6 +1555,14 @@ static __devinit int omap_abe_probe(struct platform_device *pdev)
 		card_data->av_switch_reg = NULL;
 	}
 
+	return 0;
+
+err_sub_gpio:
+	if (gpio_is_valid(card_data->sub_mic_bias_gpio))
+		gpio_free(card_data->sub_mic_bias_gpio);
+err_main_gpio:
+	if (gpio_is_valid(card_data->main_mic_bias_gpio))
+		gpio_free(card_data->main_mic_bias_gpio);
 	return ret;
 }
 
@@ -1509,6 +1577,11 @@ static int __devexit omap_abe_remove(struct platform_device *pdev)
 	}
 
 	snd_soc_unregister_card(card);
+
+	if (gpio_is_valid(card_data->sub_mic_bias_gpio))
+		gpio_free(card_data->sub_mic_bias_gpio);
+	if (gpio_is_valid(card_data->main_mic_bias_gpio))
+		gpio_free(card_data->main_mic_bias_gpio);
 
 	return 0;
 }
