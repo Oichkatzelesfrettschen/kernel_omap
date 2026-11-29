@@ -329,8 +329,14 @@ int omap_tiler_alloc(struct ion_heap *heap,
 	buffer->size = n_tiler_pages * PAGE_SIZE;
 	buffer->priv_virt = info;
 	sg_table = omap_tiler_map_dma(info, buffer);
-	if (IS_ERR(sg_table))
+	if (IS_ERR(sg_table)) {
+		ret = PTR_ERR(sg_table);
+		pr_err("%s: failed to map DMA buffers\n", __func__);
+		/* the error path below frees info, so the buffer must not */
+		buffer->priv_virt = NULL;
+		ion_free(client, handle);
 		goto err;
+	}
 	buffer->sg_table = sg_table;
 	data->handle = handle;
 	data->offset = (size_t)(info->tiler_start & ~PAGE_MASK);
@@ -359,6 +365,9 @@ static void omap_tiler_heap_free(struct ion_buffer *buffer)
 	struct omap_tiler_info *info = buffer->priv_virt;
 
 	omap_tiler_unmap_dma(buffer);
+	/* omap_tiler_alloc() detaches info when it fails after the handle */
+	if (!info)
+		return;
 	tiler_unpin(info->tiler_handle);
 	tiler_release(info->tiler_handle);
 
