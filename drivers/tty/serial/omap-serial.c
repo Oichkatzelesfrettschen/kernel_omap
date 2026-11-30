@@ -338,6 +338,14 @@ static void serial_omap_start_tx(struct uart_port *port)
 	unsigned int start;
 	int ret = 0;
 
+	/*
+	 * serial_core reaches start_tx with the port lock held from the
+	 * buffered write, XON/XOFF, resume and CTS paths; waking the peer
+	 * here raises its wake line ahead of the first byte on each of them.
+	 */
+	if (pdata && pdata->wake_peer)
+		pdata->wake_peer(port);
+
 	if (!up->use_dma) {
 		serial_omap_port_enable(up);
 		serial_omap_enable_ier_thri(up);

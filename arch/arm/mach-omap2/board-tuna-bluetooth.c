@@ -87,16 +87,17 @@ static void set_wake_locked(int wake)
 {
 	bt_lpm.wake = wake;
 
-	if (!wake)
+	/* the wake lock also covers HOST_WAKE; keep it while the chip sends */
+	if (!wake && !bt_lpm.host_wake)
 		wake_unlock(&bt_lpm.wake_lock);
 
 	if (!wake_uart_enabled && wake)
-		omap_serial_ext_uart_enable(2);
+		omap_serial_ext_uart_enable(bt_lpm.uport->line);
 
 	gpio_set_value(BT_WAKE_GPIO, wake);
 
 	if (wake_uart_enabled && !wake)
-		omap_serial_ext_uart_disable(2);
+		omap_serial_ext_uart_disable(bt_lpm.uport->line);
 
 	wake_uart_enabled = wake;
 }
@@ -104,13 +105,45 @@ static void set_wake_locked(int wake)
 static enum hrtimer_restart enter_lpm(struct hrtimer *timer) {
 	unsigned long flags;
 	spin_lock_irqsave(&bt_lpm.uport->lock, flags);
-	set_wake_locked(0);
+	/*
+	 * A transmit that ran while this callback waited for the port lock
+	 * re-armed the timer; hrtimer_try_to_cancel() cannot stop a running
+	 * callback, so the re-armed expiry owns lowering BT_WAKE.
+	 */
+	if (!hrtimer_is_queued(timer))
+		set_wake_locked(0);
 	spin_unlock_irqrestore(&bt_lpm.uport->lock, flags);
 
 	return HRTIMER_NORESTART;
 }
 
+static void update_host_wake_locked(int host_wake);
+
+/*
+ * Orders the first publication of bt_lpm.uport against host_wake_isr()
+ * recording HOST_WAKE before a port exists; taken inside the port lock
+ * here and alone in the ISR, so the two locks never nest the other way.
+ */
+static DEFINE_SPINLOCK(bt_lpm_publish_lock);
+
 void bcm_bt_lpm_exit_lpm_locked(struct uart_port *uport) {
+	if (!bt_lpm.uport) {
+		int host_wake;
+
+		spin_lock(&bt_lpm_publish_lock);
+		bt_lpm.uport = uport;
+		host_wake = bt_lpm.host_wake;
+		spin_unlock(&bt_lpm_publish_lock);
+		/*
+		 * host_wake_isr() only records the level until the port is
+		 * known; act on a HOST_WAKE the chip raised before this first
+		 * transmit.
+		 */
+		if (host_wake) {
+			bt_lpm.host_wake = 0;
+			update_host_wake_locked(1);
+		}
+	}
 	bt_lpm.uport = uport;
 
 	hrtimer_try_to_cancel(&bt_lpm.enter_lpm_timer);
@@ -132,10 +165,10 @@ static void update_host_wake_locked(int host_wake)
 	if (host_wake) {
 		wake_lock(&bt_lpm.wake_lock);
 		if (!host_wake_uart_enabled)
-			omap_serial_ext_uart_enable(2);
+			omap_serial_ext_uart_enable(bt_lpm.uport->line);
 	} else  {
 		if (host_wake_uart_enabled)
-			omap_serial_ext_uart_disable(2);
+			omap_serial_ext_uart_disable(bt_lpm.uport->line);
 		// Take a timed wakelock, so that upper layers can take it.
 		// The chipset deasserts the hostwake lock, when there is no
 		// more data to send.
@@ -154,10 +187,13 @@ static irqreturn_t host_wake_isr(int irq, void *dev)
 	host_wake = gpio_get_value(BT_HOST_WAKE_GPIO);
 	irq_set_irq_type(irq, host_wake ? IRQF_TRIGGER_LOW : IRQF_TRIGGER_HIGH);
 
+	spin_lock_irqsave(&bt_lpm_publish_lock, flags);
 	if (!bt_lpm.uport) {
 		bt_lpm.host_wake = host_wake;
+		spin_unlock_irqrestore(&bt_lpm_publish_lock, flags);
 		return IRQ_HANDLED;
 	}
+	spin_unlock_irqrestore(&bt_lpm_publish_lock, flags);
 
 	spin_lock_irqsave(&bt_lpm.uport->lock, flags);
 	update_host_wake_locked(host_wake);
