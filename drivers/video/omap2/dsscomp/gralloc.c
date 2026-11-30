@@ -893,7 +893,8 @@ void dsscomp_gralloc_init(struct dsscomp_dev *cdev_)
 						slots[i].size);
 			if (!slots[i].page_map) {
 				pr_err("could not allocate page_map\n");
-				tiler_unpin(block_handle);
+				/* tiler_unpin() would keep the reservation */
+				tiler_release(block_handle);
 				break;
 			}
 			slots[i].id = i;
@@ -913,6 +914,19 @@ void dsscomp_gralloc_init(struct dsscomp_dev *cdev_)
 		init_waitqueue_head(&transfer_waitq);
 		init_waitqueue_head(&dma_waitq);
 	}
+}
+
+/*
+ * A slot that lost its TILER block cannot return to free_slots; the
+ * free_slots_sem count its taker holds is consumed with it.
+ */
+static void retire_tiler_slot(struct tiler1d_slot *slot)
+{
+	list_del_init(&slot->q);
+	vfree(slot->page_map);
+	slot->page_map = NULL;
+	slot->block_handle = NULL;
+	slot->id = -1;
 }
 
 /* Called with mtx held and one free_slots_sem count already taken. */
@@ -939,8 +953,23 @@ static struct tiler1d_slot *take_tiler_slot(void)
 
 	return slot;
 err:
-	up(&free_slots_sem);
+	/* -ENOSPC: the slot was retired and its count goes with it */
+	if (PTR_ERR(ret) != -ENOSPC)
+		up(&free_slots_sem);
 	return ret;
+}
+
+/* Reserves a TILER 1D block of size bytes for slot; 0 on success. */
+static int reserve_tiler_slot(struct tiler1d_slot *slot, u32 size)
+{
+	struct tiler_block *block = tiler_reserve_1d(size);
+
+	if (IS_ERR_OR_NULL(block))
+		return -ENOMEM;
+	slot->block_handle = block;
+	slot->phys = tiler_ssptr(block);
+	slot->size = size >> PAGE_SHIFT;
+	return 0;
 }
 
 static struct tiler1d_slot *merge_slots(struct tiler1d_slot *slot)
@@ -953,12 +982,18 @@ static struct tiler1d_slot *merge_slots(struct tiler1d_slot *slot)
 			break;
 
 	if (&slot2free->q == &free_slots || slot2free->id == -1) {
-		dev_err(DEV(cdev), "%s: no free slot to megre\n", __func__);
+		dev_err(DEV(cdev), "%s: no free slot to merge\n", __func__);
 		return ERR_PTR(-EINVAL);
 	}
 
-	down(&free_slots_sem);
-	list_del(&slot2free->q);
+	/*
+	 * Every free_slots_sem count may belong to a composer that waits for
+	 * mtx, which this caller holds, so the second slot's count is taken
+	 * without sleeping.
+	 */
+	if (down_trylock(&free_slots_sem))
+		return ERR_PTR(-EBUSY);
+	list_del_init(&slot2free->q);
 
 	dev_dbg(DEV(cdev), "%s: merging with %d id\n", __func__,
 						slot2free->id);
@@ -967,35 +1002,34 @@ static struct tiler1d_slot *merge_slots(struct tiler1d_slot *slot)
 	 * Will be fixed later with tiler slot splitting API
 	*/
 	tiler_release(slot->block_handle);
-
 	tiler_release(slot2free->block_handle);
 
-	slot->size = new_size >> PAGE_SHIFT;
-	slot->block_handle = tiler_reserve_1d(new_size);
-
-	if (IS_ERR_OR_NULL(slot->block_handle)) {
-		dev_err(DEV(cdev), "%s: failed to allocate slot\n", __func__);
-		return ERR_PTR(-ENOMEM);
+	if (!reserve_tiler_slot(slot, new_size)) {
+		retire_tiler_slot(slot2free);
+		return slot;
 	}
 
-	slot->phys = tiler_ssptr(slot->block_handle);
-
-	vfree(slot2free->page_map);
-	slot2free->id = -1;
-
-	return slot;
+	dev_err(DEV(cdev), "%s: failed to allocate slot\n", __func__);
+	/* restore the two half slots; a slot without a block is retired */
+	if (reserve_tiler_slot(slot2free, new_size / 2)) {
+		retire_tiler_slot(slot2free);
+	} else {
+		list_add(&slot2free->q, &free_slots);
+		up(&free_slots_sem);
+	}
+	if (reserve_tiler_slot(slot, new_size / 2)) {
+		retire_tiler_slot(slot);
+		return ERR_PTR(-ENOSPC);
+	}
+	return ERR_PTR(-ENOMEM);
 }
 
 static struct tiler1d_slot *split_slots(struct tiler1d_slot *slot)
 {
 	int i;
 	u32 new_size = tiler1d_slot_size(cdev)/2;
+	u32 *page_map;
 
-	/*FIXME: potentially unsafe, as tiler1d space
-	 * might be overtaken before we claim it again.
-	 * Will be fixed later with tiler slot splitting API
-	*/
-	tiler_release(slot->block_handle);
 	for (i = 0; i < MAX_NUM_TILER1D_SLOTS; i++)
 		if (slots[i].id == -1)
 			break;
@@ -1005,26 +1039,39 @@ static struct tiler1d_slot *split_slots(struct tiler1d_slot *slot)
 		return ERR_PTR(-EINVAL);
 	}
 
-	dev_dbg(DEV(cdev), "%s: splitting to %d id\n", __func__, i);
-	slot->size = slots[i].size = new_size >> PAGE_SHIFT;
-	slots[i].page_map = vmalloc(sizeof(*slots[i].page_map) *
-				slots[i].size*2);
-	slot->block_handle = tiler_reserve_1d(new_size);
-	slots[i].block_handle = tiler_reserve_1d(new_size);
-
-	if (IS_ERR_OR_NULL(slot->block_handle) ||
-		IS_ERR_OR_NULL(slots[i].block_handle)) {
-		dev_err(DEV(cdev), "%s: failed to allocate slot\n", __func__);
+	/* sized for a whole slot, since a later merge keeps this entry */
+	page_map = vmalloc(sizeof(*page_map) *
+			   (tiler1d_slot_size(cdev) >> PAGE_SHIFT));
+	if (!page_map)
 		return ERR_PTR(-ENOMEM);
+
+	dev_dbg(DEV(cdev), "%s: splitting to %d id\n", __func__, i);
+	/*FIXME: potentially unsafe, as tiler1d space
+	 * might be overtaken before we claim it again.
+	 * Will be fixed later with tiler slot splitting API
+	*/
+	tiler_release(slot->block_handle);
+	slot->block_handle = NULL;
+
+	if (!reserve_tiler_slot(slot, new_size)) {
+		if (!reserve_tiler_slot(&slots[i], new_size)) {
+			slots[i].page_map = page_map;
+			slots[i].id = i;
+			list_add(&slots[i].q, &free_slots);
+			up(&free_slots_sem);
+			return &slots[i];
+		}
+		tiler_release(slot->block_handle);
 	}
 
-	slot->phys = tiler_ssptr(slot->block_handle);
-	slots[i].phys = tiler_ssptr(slots[i].block_handle);
-	slots[i].id = i;
-	list_add(&slots[i].q, &free_slots);
-	up(&free_slots_sem);
-
-	return &slots[i];
+	dev_err(DEV(cdev), "%s: failed to allocate slot\n", __func__);
+	vfree(page_map);
+	/* restore the whole slot, or retire it */
+	if (reserve_tiler_slot(slot, new_size * 2)) {
+		retire_tiler_slot(slot);
+		return ERR_PTR(-ENOSPC);
+	}
+	return ERR_PTR(-ENOMEM);
 }
 
 void dsscomp_gralloc_exit(void)

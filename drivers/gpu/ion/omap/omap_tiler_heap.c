@@ -54,6 +54,7 @@ struct omap_tiler_info {
 					   first entry onf tiler_addrs */
 	u32 vsize;			/* virtual stride of buffer */
 	u32 vstride;			/* virtual size of buffer */
+	struct ion_heap *heap;		/* heap that holds the backing pages */
 };
 
 static int omap_tiler_heap_allocate(struct ion_heap *heap,
@@ -252,6 +253,7 @@ int omap_tiler_alloc(struct ion_heap *heap,
 	info->phys_addrs = (u32 *)(info + 1);
 	info->tiler_addrs = info->phys_addrs + n_phys_pages;
 	info->fmt = data->fmt;
+	info->heap = heap;
 
 	/* Allocate tiler space
 	   FIXME: we only support PAGE_SIZE alignment right now. */
@@ -329,8 +331,16 @@ int omap_tiler_alloc(struct ion_heap *heap,
 	buffer->size = n_tiler_pages * PAGE_SIZE;
 	buffer->priv_virt = info;
 	sg_table = omap_tiler_map_dma(info, buffer);
-	if (IS_ERR(sg_table))
-		goto err;
+	if (IS_ERR(sg_table)) {
+		pr_err("%s: failed to map DMA buffers\n", __func__);
+		/*
+		 * The handle is visible to other threads of this client, which
+		 * can share it, so the buffer keeps info and its final
+		 * omap_tiler_heap_free() performs the whole unwind.
+		 */
+		ion_free(client, handle);
+		return PTR_ERR(sg_table);
+	}
 	buffer->sg_table = sg_table;
 	data->handle = handle;
 	data->offset = (size_t)(info->tiler_start & ~PAGE_MASK);
@@ -362,12 +372,16 @@ static void omap_tiler_heap_free(struct ion_buffer *buffer)
 	tiler_unpin(info->tiler_handle);
 	tiler_release(info->tiler_handle);
 
-	if ((buffer->heap->id == OMAP_ION_HEAP_TILER) ||
-	    (buffer->heap->id == OMAP_ION_HEAP_NONSECURE_TILER)) {
+	/*
+	 * The buffer always names the TILER heap that ion_alloc() picked;
+	 * nonsecure allocations hold their pages in the heap info records.
+	 */
+	if ((info->heap->id == OMAP_ION_HEAP_TILER) ||
+	    (info->heap->id == OMAP_ION_HEAP_NONSECURE_TILER)) {
 		if (use_dynamic_pages)
 			omap_tiler_free_dynamicpages(info);
 		else
-			omap_tiler_free_carveout(buffer->heap, info);
+			omap_tiler_free_carveout(info->heap, info);
 	}
 
 	kfree(info);
