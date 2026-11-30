@@ -1753,6 +1753,38 @@ static int musb_gadget_vbus_draw(struct usb_gadget *gadget, unsigned mA)
 	return usb_phy_set_power(musb->xceiv, mA);
 }
 
+/* A host port that exhausted its enumeration retries ignores the device
+ * until the next connect event, so the full-speed fallback drops the D+
+ * pullup long enough for the port to record a disconnect.
+ */
+static void musb_g_fs_reconnect(struct work_struct *work)
+{
+	struct musb	*musb = container_of(to_delayed_work(work), struct musb,
+					     fs_reconnect_work);
+	unsigned long	flags;
+	bool		cycled = false;
+
+	pm_runtime_get_sync(musb->controller);
+
+	spin_lock_irqsave(&musb->lock, flags);
+	if (musb->softconnect) {
+		musb_pullup(musb, 0);
+		cycled = true;
+	}
+	spin_unlock_irqrestore(&musb->lock, flags);
+
+	if (cycled) {
+		msleep(100);
+		spin_lock_irqsave(&musb->lock, flags);
+		if (musb->softconnect)
+			musb_pullup(musb, 1);
+		spin_unlock_irqrestore(&musb->lock, flags);
+	}
+
+	pm_runtime_mark_last_busy(musb->controller);
+	pm_runtime_put_autosuspend(musb->controller);
+}
+
 static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 {
 	struct musb	*musb = gadget_to_musb(gadget);
@@ -1919,6 +1951,7 @@ int __devinit musb_gadget_setup(struct musb *musb)
 	musb->g.speed = USB_SPEED_UNKNOWN;
 
 	musb->allow_pullup = 1;
+	INIT_DELAYED_WORK(&musb->fs_reconnect_work, musb_g_fs_reconnect);
 
 	/* this "gadget" abstracts/virtualizes the controller */
 	dev_set_name(&musb->g.dev, "gadget");
@@ -1953,6 +1986,7 @@ err:
 
 void musb_gadget_cleanup(struct musb *musb)
 {
+	cancel_delayed_work_sync(&musb->fs_reconnect_work);
 	usb_del_gadget_udc(&musb->g);
 	if (musb->g.dev.parent)
 		device_unregister(&musb->g.dev);
@@ -2253,8 +2287,29 @@ __acquires(musb->lock)
 		musb_writeb(mbase, MUSB_DEVCTL, MUSB_DEVCTL_SESSION);
 
 
-	/* what speed did we negotiate? */
+	/* A host retries a failed enumeration with another bus reset (two per
+	 * attempt in the USB 2.0 hub driver), so resets that never reach
+	 * SET_CONFIGURATION count failed high-speed attempts. HSENAB takes
+	 * effect at the chirp of the next reset.
+	 */
 	power = musb_readb(mbase, MUSB_POWER);
+	if (!musb_fullspeed_only && musb_hs_reset_limit &&
+	    ++musb->unconfigured_resets > musb_hs_reset_limit) {
+		musb_fullspeed_only = true;
+		musb->unconfigured_resets = 0;
+		dev_warn(musb->controller,
+			 "%u bus resets without configuration; attaching at full speed\n",
+			 musb_hs_reset_limit);
+		schedule_delayed_work(&musb->fs_reconnect_work,
+				      msecs_to_jiffies(500));
+	}
+	if (musb_fullspeed_only)
+		power &= ~MUSB_POWER_HSENAB;
+	else
+		power |= MUSB_POWER_HSENAB;
+	musb_writeb(mbase, MUSB_POWER, power);
+
+	/* what speed did we negotiate? */
 	musb->g.speed = (power & MUSB_POWER_HSMODE)
 			? USB_SPEED_HIGH : USB_SPEED_FULL;
 

@@ -916,7 +916,9 @@ void musb_start(struct musb *musb)
 	musb_writeb(regs, MUSB_TESTMODE, 0);
 
 	/* put into basic highspeed mode and start session */
-	temp = MUSB_POWER_ISOUPDATE | MUSB_POWER_HSENAB;
+	temp = MUSB_POWER_ISOUPDATE;
+	if (!musb_fullspeed_only)
+		temp |= MUSB_POWER_HSENAB;
 					/* MUSB_POWER_ENSUSPEND wedges tusb */
 	if (musb->softconnect)
 		temp |= MUSB_POWER_SOFTCONN;
@@ -1048,6 +1050,20 @@ static ushort __devinitdata fifo_mode = 2;
 /* "modprobe ... fifo_mode=1" etc */
 module_param(fifo_mode, ushort, 0);
 MODULE_PARM_DESC(fifo_mode, "initial endpoint configuration");
+
+/* POWER.HSENAB gates the high-speed chirp during bus reset; with it clear the
+ * controller attaches at full speed, whose 12 Mbit/s signaling tolerates a
+ * marginal cable or connector that fails high-speed transfers.
+ */
+bool musb_fullspeed_only;
+module_param_named(fullspeed_only, musb_fullspeed_only, bool, 0644);
+MODULE_PARM_DESC(fullspeed_only,
+	"attach at full speed (set automatically after hs_reset_limit failed enumerations)");
+
+unsigned int musb_hs_reset_limit = 6;
+module_param_named(hs_reset_limit, musb_hs_reset_limit, uint, 0644);
+MODULE_PARM_DESC(hs_reset_limit,
+	"bus resets without SET_CONFIGURATION before falling back to full speed (0 disables)");
 
 /*
  * tables defining fifo_mode values.  define more if you like.

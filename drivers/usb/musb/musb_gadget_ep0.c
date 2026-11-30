@@ -653,6 +653,11 @@ __acquires(musb->lock)
 	spin_unlock(&musb->lock);
 	retval = musb->gadget_driver->setup(&musb->g, ctrlrequest);
 	spin_lock(&musb->lock);
+	if (retval >= 0 &&
+	    ctrlrequest->bRequestType == (USB_DIR_OUT | USB_TYPE_STANDARD | USB_RECIP_DEVICE) &&
+	    ctrlrequest->bRequest == USB_REQ_SET_CONFIGURATION &&
+	    le16_to_cpu(ctrlrequest->wValue))
+		musb->unconfigured_resets = 0;
 	return retval;
 }
 

@@ -100,6 +100,9 @@ struct musb_ep;
 #define	is_peripheral_capable()	(1)
 
 extern irqreturn_t musb_g_ep0_irq(struct musb *);
+
+extern bool musb_fullspeed_only;
+extern unsigned int musb_hs_reset_limit;
 extern void musb_g_tx(struct musb *, u8);
 extern void musb_g_rx(struct musb *, u8);
 extern void musb_g_reset(struct musb *);
@@ -329,6 +332,7 @@ struct musb {
 	irqreturn_t		(*isr)(int, void *);
 	struct wake_lock	musb_wakelock;
 	struct work_struct	irq_work;
+	struct delayed_work	fs_reconnect_work;
 	u16			hwvers;
 
 /* this hub status bit is reserved by USB 2.0 and not seen by usbcore */
@@ -433,6 +437,9 @@ struct musb {
 	unsigned		softconnect:1;
 
 	unsigned		allow_pullup:1;
+
+	/* bus resets since the last SET_CONFIGURATION; see musb_g_reset() */
+	unsigned int		unconfigured_resets;
 
 	u8			address;
 	u8			test_mode_nr;
