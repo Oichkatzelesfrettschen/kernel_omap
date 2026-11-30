@@ -640,6 +640,8 @@ static int omap_abe_twl6040_init(struct snd_soc_pcm_runtime *rtd)
 	snd_soc_dapm_ignore_suspend(dapm, "AFML");
 	snd_soc_dapm_ignore_suspend(dapm, "AFMR");
 	snd_soc_dapm_ignore_suspend(&card->dapm, "Headset Mic");
+	snd_soc_dapm_ignore_suspend(&card->dapm, "Main Handset Mic");
+	snd_soc_dapm_ignore_suspend(&card->dapm, "Sub Handset Mic");
 	snd_soc_dapm_ignore_suspend(&card->dapm, "Headset Stereophone");
 	snd_soc_dapm_ignore_suspend(&card->dapm, "Digital Mic 0");
 	snd_soc_dapm_ignore_suspend(&card->dapm, "Digital Mic 1");
