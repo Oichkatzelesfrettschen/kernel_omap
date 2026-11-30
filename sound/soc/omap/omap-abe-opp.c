@@ -143,7 +143,7 @@ int omap_abe_opp_free_request(struct snd_soc_platform *platform,
 {
 	struct omap_abe *abe = snd_soc_platform_get_drvdata(platform);
 	struct abe_opp_req *req;
-	int ret;
+	int ret = 0;
 
 	mutex_lock(&abe->opp.req_mutex);
 

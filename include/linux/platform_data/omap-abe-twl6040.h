@@ -45,6 +45,15 @@ struct omap_abe_twl6040_data {
 	/* Other features */
 	bool	jack_detection;	/* board can detect jack events */
 	int	mclk_freq;	/* MCLK frequency speed for twl6040 */
+	/*
+	 * Board GPIOs that enable external main and sub mic bias supplies.
+	 * GPIO 0 is a valid number, so has_ext_mic_bias marks them as set.
+	 */
+	bool	has_ext_mic_bias;
+	int	main_mic_bias_gpio;
+	int	sub_mic_bias_gpio;
+	/* The modem drives McBSP2 clocks unless the McBSP is its master */
+	bool	modem_mcbsp_master;
 };
 
 #endif /* _OMAP_ABE_TWL6040_H_ */

@@ -505,8 +505,7 @@ static void twl6040_hs_jack_report(struct snd_soc_codec *codec,
 		state = report;
 
 	snd_soc_jack_report(jack, state, report);
-	if (&priv->hs_jack.sdev)
-		switch_set_state(&priv->hs_jack.sdev, !!state);
+	switch_set_state(&priv->hs_jack.sdev, !!state);
 
 	mutex_unlock(&priv->mutex);
 }
@@ -1409,7 +1408,9 @@ static int twl6040_probe(struct snd_soc_codec *codec)
 	}
 
 	jack = &priv->hs_jack;
-	jack->sdev.name = "h2w";
+	/* a board whose own jack detector owns "h2w" names another switch */
+	jack->sdev.name = (pdata && pdata->jack_switch_name) ?
+			  pdata->jack_switch_name : "h2w";
 	ret = switch_dev_register(&jack->sdev);
 	if (ret) {
 		dev_err(codec->dev, "error registering switch device %d\n", ret);

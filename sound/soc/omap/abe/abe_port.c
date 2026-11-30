@@ -1138,7 +1138,7 @@ void omap_aess_init_io_tasks(struct omap_aess *abe, u32 id, struct omap_aess_dat
 				smem1 = omap_aess_update_io_task(abe, aess_enable_vx_dl_8k_asrc.task, 1);
 
 				/* ASRC set only for McBSP */
-				if ((prot->protocol_switch == SERIAL_PORT_PROT)) {
+				if (prot->protocol_switch == SERIAL_PORT_PROT) {
 					if ((abe_port[OMAP_ABE_VX_DL_PORT].status ==
 						OMAP_ABE_PORT_ACTIVITY_IDLE) &&
 					    (abe_port[OMAP_ABE_VX_UL_PORT].status ==
@@ -1163,7 +1163,7 @@ void omap_aess_init_io_tasks(struct omap_aess *abe, u32 id, struct omap_aess_dat
 				smem1 = omap_aess_update_io_task(abe, aess_enable_vx_dl_16k_asrc.task, 1);
 
 				/* ASRC set only for McBSP */
-				if ((prot->protocol_switch == SERIAL_PORT_PROT)) {
+				if (prot->protocol_switch == SERIAL_PORT_PROT) {
 					if ((abe_port[OMAP_ABE_VX_DL_PORT].status ==
 						OMAP_ABE_PORT_ACTIVITY_IDLE) &&
 					    (abe_port[OMAP_ABE_VX_UL_PORT].status ==
@@ -1194,7 +1194,7 @@ void omap_aess_init_io_tasks(struct omap_aess *abe, u32 id, struct omap_aess_dat
 				smem1 = omap_aess_update_io_task(abe, aess_enable_vx_ul_8k_asrc.task, 1);
 
 				/* ASRC set only for McBSP */
-				if ((prot->protocol_switch == SERIAL_PORT_PROT)) {
+				if (prot->protocol_switch == SERIAL_PORT_PROT) {
 					if ((abe_port[OMAP_ABE_VX_DL_PORT].status ==
 						OMAP_ABE_PORT_ACTIVITY_IDLE) &&
 					    (abe_port[OMAP_ABE_VX_UL_PORT].status ==
@@ -1218,7 +1218,7 @@ void omap_aess_init_io_tasks(struct omap_aess *abe, u32 id, struct omap_aess_dat
 				smem1 = omap_aess_update_io_task(abe, aess_enable_vx_ul_16k_asrc.task, 1);
 
 				/* ASRC set only for McBSP */
-				if ((prot->protocol_switch == SERIAL_PORT_PROT)) {
+				if (prot->protocol_switch == SERIAL_PORT_PROT) {
 					if ((abe_port[OMAP_ABE_VX_DL_PORT].status ==
 						OMAP_ABE_PORT_ACTIVITY_IDLE) &&
 					    (abe_port[OMAP_ABE_VX_UL_PORT].status ==
