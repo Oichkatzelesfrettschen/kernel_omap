@@ -103,16 +103,11 @@ static int omap_abe_modem_hw_params(struct snd_pcm_substream *substream,
 	mcbsp = snd_soc_dai_get_drvdata(modem_rtd->cpu_dai);
 
 	if (!card_data->mcbsp_cfg) {
-		struct omap_abe_twl6040_data *pdata = dev_get_platdata(card->dev);
-
-		if (pdata->modem_mcbsp_master)
-			ret = omap_abe_modem_mcbsp_master(modem_rtd->cpu_dai,
-							  params_rate(params));
-		else
-			ret = snd_soc_dai_set_fmt(modem_rtd->cpu_dai,
-						SND_SOC_DAIFMT_I2S |
-						SND_SOC_DAIFMT_NB_NF |
-						SND_SOC_DAIFMT_CBM_CFM);
+		/* Set cpu DAI configuration */
+		ret = snd_soc_dai_set_fmt(modem_rtd->cpu_dai,
+					SND_SOC_DAIFMT_I2S |
+					SND_SOC_DAIFMT_NB_NF |
+					SND_SOC_DAIFMT_CBM_CFM);
 		if (ret < 0) {
 			dev_err(card->dev, "can't set Modem cpu DAI configuration\n");
 			return ret;
@@ -223,14 +218,25 @@ static int omap_abe_mcbsp_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *cpu_dai = rtd->cpu_dai;
 	struct snd_soc_card *card = rtd->card;
 	struct omap_mcbsp *mcbsp = snd_soc_dai_get_drvdata(cpu_dai);
+	struct omap_abe_twl6040_data *pdata = dev_get_platdata(card->dev);
 	struct clk *fclk;
 	unsigned long fclk_rate;
 	int ret;
 	unsigned int channels;
+	/*
+	 * DPCM runs backend hw_params before the frontend's, and the McBSP
+	 * ignores set_fmt once its own hw_params has run, so the modem
+	 * link's clock mode is chosen here.
+	 */
+	bool modem_master = rtd->dai_link->be_id == OMAP_ABE_DAI_MODEM &&
+			    pdata->modem_mcbsp_master;
 
 	/* Set cpu DAI configuration */
-	ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_I2S |
-			SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_CBM_CFM);
+	if (modem_master)
+		ret = omap_abe_modem_mcbsp_master(cpu_dai, params_rate(params));
+	else
+		ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_I2S |
+				SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_CBM_CFM);
 
 	if (ret < 0) {
 		dev_err(card->dev, "can't set cpu DAI configuration\n");
@@ -246,6 +252,10 @@ static int omap_abe_mcbsp_hw_params(struct snd_pcm_substream *substream,
 		else
 			omap_mcbsp_set_rx_threshold(mcbsp, channels);
 	}
+
+	/* omap_abe_modem_mcbsp_master() set the master-mode sysclk */
+	if (modem_master)
+		return 0;
 
 	/* Get McBSP PRCM FCLK (internal clock) rate */
 	fclk = clk_get(mcbsp->dev, "prcm_fck");
