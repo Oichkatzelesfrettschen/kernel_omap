@@ -267,13 +267,26 @@ static void tuna_set_vbus_drive(bool enable)
 	}
 }
 
-/* The MUSB glue follows the mailbox for VBUS and ID; the charger power
- * supply follows the notifier chain and last_event of the USB2 PHY.
+/* The charger power supply follows the notifier chain and last_event of
+ * the USB2 PHY.
  */
-static void tuna_otg_report(unsigned long event)
+static void tuna_otg_report_power(unsigned long event)
 {
 	struct usb_phy *phy;
 
+	phy = usb_get_phy(USB_PHY_TYPE_USB2);
+	if (IS_ERR_OR_NULL(phy))
+		return;
+
+	phy->last_event = event;
+	atomic_notifier_call_chain(&phy->notifier, event,
+				   phy->otg ? phy->otg->gadget : NULL);
+	usb_put_phy(phy);
+}
+
+/* The MUSB glue follows the mailbox for VBUS and ID. */
+static void tuna_otg_report(unsigned long event)
+{
 	switch (event) {
 	case USB_EVENT_VBUS:
 		omap_musb_mailbox(OMAP_MUSB_VBUS_VALID);
@@ -288,14 +301,7 @@ static void tuna_otg_report(unsigned long event)
 		break;
 	}
 
-	phy = usb_get_phy(USB_PHY_TYPE_USB2);
-	if (IS_ERR_OR_NULL(phy))
-		return;
-
-	phy->last_event = event;
-	atomic_notifier_call_chain(&phy->notifier, event,
-				   phy->otg ? phy->otg->gadget : NULL);
-	usb_put_phy(phy);
+	tuna_otg_report_power(event);
 }
 
 static void tuna_ap_usb_attach(struct tuna_otg *tuna_otg)
@@ -441,7 +447,12 @@ static void tuna_fsa_usb_detected(int device)
 			tuna_usb_host_detach(tuna_otg);
 			break;
 		case FSA9480_DETECT_CHARGER:
-			tuna_ap_usb_detach(tuna_otg);
+			/* A charger attach leaves VUSB off and sends no MUSB
+			 * mailbox event, so the glue holds no runtime-PM
+			 * reference and its clocks are gated; OMAP_MUSB_VBUS_OFF
+			 * would drop an unheld reference and access DEVCTL.
+			 */
+			tuna_otg_report_power(USB_EVENT_NONE);
 			break;
 		case FSA9480_DETECT_AV_365K:
 			tuna_otg_set_dock_switch(0);
