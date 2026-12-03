@@ -394,11 +394,15 @@ static int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	if (tb[FRA_UID_RANGE]) {
 		const struct fib_rule_uid_range *range;
 
-		if (tb[FRA_UID_START] || tb[FRA_UID_END])
-			goto errout_free;
 		range = nla_data(tb[FRA_UID_RANGE]);
 		rule->uid_start = range->start;
 		rule->uid_end = range->end;
+		/* A dump carries both forms; a replay passes when they agree. */
+		if ((tb[FRA_UID_START] &&
+		     !uid_eq(rule->uid_start, fib_nl_uid(tb[FRA_UID_START]))) ||
+		    (tb[FRA_UID_END] &&
+		     !uid_eq(rule->uid_end, fib_nl_uid(tb[FRA_UID_END]))))
+			goto errout_free;
 		if (!uid_valid(rule->uid_start) ||
 		    !uid_valid(rule->uid_end) ||
 		    !uid_lte(rule->uid_start, rule->uid_end))
