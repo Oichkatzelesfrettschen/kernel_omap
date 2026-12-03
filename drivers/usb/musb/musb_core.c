@@ -1011,6 +1011,12 @@ static void musb_shutdown(struct platform_device *pdev)
 	musb_generic_disable(musb);
 	spin_unlock_irqrestore(&musb->lock, flags);
 
+	/* With interrupts off no bus reset can queue the full-speed
+	 * reconnect again; drain it before the PHY and clocks go away.
+	 */
+	if (is_peripheral_enabled(musb))
+		cancel_delayed_work_sync(&musb->fs_reconnect_work);
+
 	if (!is_otg_enabled(musb) && is_host_enabled(musb))
 		usb_remove_hcd(musb_to_hcd(musb));
 	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
