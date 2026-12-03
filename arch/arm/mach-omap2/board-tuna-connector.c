@@ -284,22 +284,35 @@ static void tuna_otg_report_power(unsigned long event)
 	usb_put_phy(phy);
 }
 
-/* The MUSB glue follows the mailbox for VBUS and ID. */
+/* The MUSB glue takes a runtime-PM reference on VBUS_VALID and ID_GROUND
+ * and drops one on VBUS_OFF, so VBUS_OFF goes out only while a session
+ * event is outstanding. Charger attaches from the FSA9480, the MHL bridge
+ * and the pogo dock send no session event, and their detach reports NONE.
+ */
+static DEFINE_MUTEX(tuna_otg_mailbox_lock);
+static bool tuna_otg_mailbox_session;
+
 static void tuna_otg_report(unsigned long event)
 {
+	mutex_lock(&tuna_otg_mailbox_lock);
 	switch (event) {
 	case USB_EVENT_VBUS:
 		omap_musb_mailbox(OMAP_MUSB_VBUS_VALID);
+		tuna_otg_mailbox_session = true;
 		break;
 	case USB_EVENT_ID:
 		omap_musb_mailbox(OMAP_MUSB_ID_GROUND);
+		tuna_otg_mailbox_session = true;
 		break;
 	case USB_EVENT_NONE:
-		omap_musb_mailbox(OMAP_MUSB_VBUS_OFF);
+		if (tuna_otg_mailbox_session)
+			omap_musb_mailbox(OMAP_MUSB_VBUS_OFF);
+		tuna_otg_mailbox_session = false;
 		break;
 	default:
 		break;
 	}
+	mutex_unlock(&tuna_otg_mailbox_lock);
 
 	tuna_otg_report_power(event);
 }

@@ -265,7 +265,7 @@ int omap_musb_mailbox(enum omap_musb_vbus_id_status status)
 	struct omap2430_glue	*glue = _glue;
 	struct musb		*musb = glue_to_musb(glue);
 
-#ifdef CONFIG_MACH_OMAP4_BOWSER
+#if defined(CONFIG_MACH_OMAP4_BOWSER) || defined(CONFIG_MACH_TUNA)
 	/* After quickly calling this function is possibility to miss one event.
 	 * Because variable 'glue-> status' will be overwritten with the last
 	 * value. And work function will use exactly last value. This will affect
