@@ -572,9 +572,11 @@ static int fib_check_nh(struct fib_config *cfg, struct fib_info *fi,
 			/* A gateway resolves in the route's own table first, so
 			 * a per-network table that alone holds the connected
 			 * subnet accepts its default route; the policy lookup
-			 * covers gateways in another table, such as local.
+			 * covers gateways in another table, such as local. The
+			 * main table keeps the policy lookup, which consults
+			 * local first and so still rejects a broadcast gateway.
 			 */
-			if (cfg->fc_table)
+			if (cfg->fc_table && cfg->fc_table != RT_TABLE_MAIN)
 				tbl = fib_get_table(net, cfg->fc_table);
 			err = tbl ? fib_table_lookup(tbl, &fl4, &res,
 						     FIB_LOOKUP_NOREF) : -ENETUNREACH;
