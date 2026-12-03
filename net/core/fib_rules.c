@@ -190,9 +190,23 @@ static inline uid_t fib_nl_uid(struct nlattr *nla)
 	return nla_get_u32(nla);
 }
 
-static int nla_put_uid(struct sk_buff *skb, int idx, uid_t uid)
+/* FRA_UID_RANGE is exactly one struct fib_rule_uid_range of two valid,
+ * ordered UIDs; the policy's .len checks only the minimum length.
+ */
+static int fib_nl_uid_range(const struct nlattr *nla, uid_t *start,
+			    uid_t *end)
 {
-	return nla_put_u32(skb, idx, uid);
+	const struct fib_rule_uid_range *range;
+
+	if (nla_len(nla) != sizeof(*range))
+		return -EINVAL;
+	range = nla_data(nla);
+	if (!uid_valid(range->start) || !uid_valid(range->end) ||
+	    !uid_lte(range->start, range->end))
+		return -EINVAL;
+	*start = range->start;
+	*end = range->end;
+	return 0;
 }
 
 static int fib_uid_range_match(struct flowi *fl, struct fib_rule *rule)
@@ -392,20 +406,14 @@ static int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	/* UID start and end must either both be valid or both unspecified. */
 	rule->uid_start = rule->uid_end = INVALID_UID;
 	if (tb[FRA_UID_RANGE]) {
-		const struct fib_rule_uid_range *range;
-
-		range = nla_data(tb[FRA_UID_RANGE]);
-		rule->uid_start = range->start;
-		rule->uid_end = range->end;
-		/* A dump carries both forms; a replay passes when they agree. */
+		if (fib_nl_uid_range(tb[FRA_UID_RANGE], &rule->uid_start,
+				     &rule->uid_end))
+			goto errout_free;
+		/* Legacy attributes alongside the range must agree with it. */
 		if ((tb[FRA_UID_START] &&
 		     !uid_eq(rule->uid_start, fib_nl_uid(tb[FRA_UID_START]))) ||
 		    (tb[FRA_UID_END] &&
 		     !uid_eq(rule->uid_end, fib_nl_uid(tb[FRA_UID_END]))))
-			goto errout_free;
-		if (!uid_valid(rule->uid_start) ||
-		    !uid_valid(rule->uid_end) ||
-		    !uid_lte(rule->uid_start, rule->uid_end))
 			goto errout_free;
 	} else if (tb[FRA_UID_START] || tb[FRA_UID_END]) {
 		if (tb[FRA_UID_START] && tb[FRA_UID_END]) {
@@ -477,6 +485,7 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	struct fib_rules_ops *ops = NULL;
 	struct fib_rule *rule, *tmp;
 	struct nlattr *tb[FRA_MAX+1];
+	uid_t uid_start = INVALID_UID, uid_end = INVALID_UID;
 	int err = -EINVAL;
 
 	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*frh)))
@@ -495,6 +504,12 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	err = validate_rulemsg(frh, tb, ops);
 	if (err < 0)
 		goto errout;
+
+	if (tb[FRA_UID_RANGE]) {
+		err = fib_nl_uid_range(tb[FRA_UID_RANGE], &uid_start, &uid_end);
+		if (err < 0)
+			goto errout;
+	}
 
 	list_for_each_entry(rule, &ops->rules_list, list) {
 		if (frh->action && (frh->action != rule->action))
@@ -532,14 +547,10 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 		    !uid_eq(rule->uid_end, fib_nl_uid(tb[FRA_UID_END])))
 			continue;
 
-		if (tb[FRA_UID_RANGE]) {
-			const struct fib_rule_uid_range *range =
-				nla_data(tb[FRA_UID_RANGE]);
-
-			if (!uid_eq(rule->uid_start, range->start) ||
-			    !uid_eq(rule->uid_end, range->end))
-				continue;
-		}
+		if (tb[FRA_UID_RANGE] &&
+		    (!uid_eq(rule->uid_start, uid_start) ||
+		     !uid_eq(rule->uid_end, uid_end)))
+			continue;
 
 		if (!ops->compare(rule, frh, tb))
 			continue;
@@ -596,8 +607,6 @@ static inline size_t fib_rule_nlmsg_size(struct fib_rules_ops *ops,
 			 + nla_total_size(4) /* FRA_TABLE */
 			 + nla_total_size(4) /* FRA_FWMARK */
 			 + nla_total_size(4) /* FRA_FWMASK */
-			 + nla_total_size(4) /* FRA_UID_START */
-			 + nla_total_size(4) /* FRA_UID_END */
 			 + nla_total_size(sizeof(struct fib_rule_uid_range));
 
 	if (ops->nlmsg_payload)
@@ -656,12 +665,9 @@ static int fib_nl_fill_rule(struct sk_buff *skb, struct fib_rule *rule,
 	if (rule->target)
 		NLA_PUT_U32(skb, FRA_GOTO, rule->target);
 
-	if (uid_valid(rule->uid_start))
-	     nla_put_uid(skb, FRA_UID_START, rule->uid_start);
-
-	if (uid_valid(rule->uid_end))
-	     nla_put_uid(skb, FRA_UID_END, rule->uid_end);
-
+	/* Dumps carry FRA_UID_RANGE alone: mainline userspace reads
+	 * attributes 18 and 19 as FRA_PAD and FRA_L3MDEV.
+	 */
 	if (uid_valid(rule->uid_start) && uid_valid(rule->uid_end)) {
 		struct fib_rule_uid_range range = {
 			.start = rule->uid_start,
