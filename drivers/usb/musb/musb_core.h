@@ -102,8 +102,7 @@ struct musb_ep;
 extern irqreturn_t musb_g_ep0_irq(struct musb *);
 
 extern bool musb_fullspeed_only;
-extern unsigned int musb_hs_reset_limit;
-extern void musb_g_tx(struct musb *, u8);
+extern unsigned int musb_hs_reset_limit;extern void musb_g_tx(struct musb *, u8);
 extern void musb_g_rx(struct musb *, u8);
 extern void musb_g_reset(struct musb *);
 extern void musb_g_suspend(struct musb *);
@@ -438,8 +437,12 @@ struct musb {
 
 	unsigned		allow_pullup:1;
 
-	/* bus resets since the last SET_CONFIGURATION; see musb_g_reset() */
+	/* bus resets since the last SET_CONFIGURATION or pullup change, and
+	 * the full-speed fallback they latched; a session end clears both.
+	 * Both change under musb->lock. See musb_g_reset().
+	 */
 	unsigned int		unconfigured_resets;
+	bool			fs_fallback;
 
 	u8			address;
 	u8			test_mode_nr;
@@ -467,6 +470,14 @@ struct musb {
 	struct proc_dir_entry *proc_entry;
 #endif
 };
+
+/* HSENAB follows the fullspeed_only override and the per-session fallback
+ * that musb_g_reset() latches.
+ */
+static inline bool musb_hs_allowed(const struct musb *musb)
+{
+	return !musb_fullspeed_only && !musb->fs_fallback;
+}
 
 static inline struct musb *gadget_to_musb(struct usb_gadget *g)
 {

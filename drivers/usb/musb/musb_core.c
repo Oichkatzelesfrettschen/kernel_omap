@@ -744,6 +744,10 @@ b_host:
 				MUSB_MODE(musb), devctl);
 		handled = IRQ_HANDLED;
 
+		/* The session ended: the next host starts at high speed. */
+		musb->unconfigured_resets = 0;
+		musb->fs_fallback = false;
+
 		switch (musb->xceiv->state) {
 		case OTG_STATE_A_HOST:
 		case OTG_STATE_A_SUSPEND:
@@ -917,7 +921,7 @@ void musb_start(struct musb *musb)
 
 	/* put into basic highspeed mode and start session */
 	temp = MUSB_POWER_ISOUPDATE;
-	if (!musb_fullspeed_only)
+	if (musb_hs_allowed(musb))
 		temp |= MUSB_POWER_HSENAB;
 					/* MUSB_POWER_ENSUSPEND wedges tusb */
 	if (musb->softconnect)
@@ -1011,10 +1015,12 @@ static void musb_shutdown(struct platform_device *pdev)
 	musb_generic_disable(musb);
 	spin_unlock_irqrestore(&musb->lock, flags);
 
-	/* With interrupts off no bus reset can queue the full-speed
-	 * reconnect again; drain it before the PHY and clocks go away.
+	/* With interrupts off and the handler finished, no bus reset can
+	 * queue the full-speed reconnect again; drain it before the PHY and
+	 * clocks go away. musb_gadget_setup() initializes the work.
 	 */
-	if (is_peripheral_enabled(musb))
+	synchronize_irq(musb->nIrq);
+	if (musb->fs_reconnect_work.work.func)
 		cancel_delayed_work_sync(&musb->fs_reconnect_work);
 
 	if (!is_otg_enabled(musb) && is_host_enabled(musb))
@@ -1064,7 +1070,7 @@ MODULE_PARM_DESC(fifo_mode, "initial endpoint configuration");
 bool musb_fullspeed_only;
 module_param_named(fullspeed_only, musb_fullspeed_only, bool, 0644);
 MODULE_PARM_DESC(fullspeed_only,
-	"attach at full speed (set automatically after hs_reset_limit failed enumerations)");
+	"always attach at full speed (the automatic fallback is per session)");
 
 /* The USB 2.0 hub driver resets a port at most six times per connect
  * (four hub_port_init() attempts, two resets each under the new scheme and
@@ -2369,6 +2375,9 @@ static int musb_suspend(struct device *dev)
 	if (pm_runtime_suspended(dev))
 		return 0;
 #endif
+
+	if (musb->fs_reconnect_work.work.func)
+		cancel_delayed_work_sync(&musb->fs_reconnect_work);
 
 	spin_lock_irqsave(&musb->lock, flags);
 

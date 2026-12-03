@@ -1767,7 +1767,7 @@ static void musb_g_fs_reconnect(struct work_struct *work)
 	pm_runtime_get_sync(musb->controller);
 
 	spin_lock_irqsave(&musb->lock, flags);
-	if (musb->softconnect) {
+	if (musb->softconnect && musb->allow_pullup) {
 		musb_pullup(musb, 0);
 		cycled = true;
 	}
@@ -1776,7 +1776,7 @@ static void musb_g_fs_reconnect(struct work_struct *work)
 	if (cycled) {
 		msleep(100);
 		spin_lock_irqsave(&musb->lock, flags);
-		if (musb->softconnect)
+		if (musb->softconnect && musb->allow_pullup)
 			musb_pullup(musb, 1);
 		spin_unlock_irqrestore(&musb->lock, flags);
 	}
@@ -1806,6 +1806,7 @@ static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 
 	if (is_on != musb->softconnect) {
 		musb->softconnect = is_on;
+		musb->unconfigured_resets = 0;
 		musb_pullup(musb, is_on);
 	}
 
@@ -1986,7 +1987,9 @@ err:
 
 void musb_gadget_cleanup(struct musb *musb)
 {
-	cancel_delayed_work_sync(&musb->fs_reconnect_work);
+	/* musb_free() reaches here also when musb_gadget_setup() never ran. */
+	if (musb->fs_reconnect_work.work.func)
+		cancel_delayed_work_sync(&musb->fs_reconnect_work);
 	usb_del_gadget_udc(&musb->g);
 	if (musb->g.dev.parent)
 		device_unregister(&musb->g.dev);
@@ -2114,6 +2117,8 @@ static int musb_gadget_stop(struct usb_gadget *g,
 {
 	struct musb	*musb = gadget_to_musb(g);
 	unsigned long	flags;
+
+	cancel_delayed_work_sync(&musb->fs_reconnect_work);
 
 	if (musb->xceiv->last_event == USB_EVENT_NONE)
 		pm_runtime_get_sync(musb->controller);
@@ -2293,9 +2298,9 @@ __acquires(musb->lock)
 	 * effect at the chirp of the next reset.
 	 */
 	power = musb_readb(mbase, MUSB_POWER);
-	if (!musb_fullspeed_only && musb_hs_reset_limit &&
+	if (musb_hs_allowed(musb) && musb_hs_reset_limit &&
 	    ++musb->unconfigured_resets > musb_hs_reset_limit) {
-		musb_fullspeed_only = true;
+		musb->fs_fallback = true;
 		musb->unconfigured_resets = 0;
 		dev_warn(musb->controller,
 			 "%u bus resets without configuration; attaching at full speed\n",
@@ -2303,10 +2308,10 @@ __acquires(musb->lock)
 		schedule_delayed_work(&musb->fs_reconnect_work,
 				      msecs_to_jiffies(500));
 	}
-	if (musb_fullspeed_only)
-		power &= ~MUSB_POWER_HSENAB;
-	else
+	if (musb_hs_allowed(musb))
 		power |= MUSB_POWER_HSENAB;
+	else
+		power &= ~MUSB_POWER_HSENAB;
 	musb_writeb(mbase, MUSB_POWER, power);
 
 	/* what speed did we negotiate? */
