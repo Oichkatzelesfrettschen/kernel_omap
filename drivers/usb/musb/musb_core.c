@@ -1060,7 +1060,11 @@ module_param_named(fullspeed_only, musb_fullspeed_only, bool, 0644);
 MODULE_PARM_DESC(fullspeed_only,
 	"attach at full speed (set automatically after hs_reset_limit failed enumerations)");
 
-unsigned int musb_hs_reset_limit = 6;
+/* The USB 2.0 hub driver resets a port at most six times per connect
+ * (four hub_port_init() attempts, two resets each under the new scheme and
+ * one under the old), so the default falls back on the fifth reset.
+ */
+unsigned int musb_hs_reset_limit = 4;
 module_param_named(hs_reset_limit, musb_hs_reset_limit, uint, 0644);
 MODULE_PARM_DESC(hs_reset_limit,
 	"bus resets without SET_CONFIGURATION before falling back to full speed (0 disables)");
