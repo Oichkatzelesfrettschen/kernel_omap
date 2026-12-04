@@ -658,15 +658,17 @@ __acquires(musb->lock)
 	    ctrlrequest->bRequest == USB_REQ_SET_CONFIGURATION &&
 	    le16_to_cpu(ctrlrequest->wValue)) {
 		musb->unconfigured_resets = 0;
-		/* A host that configures the device inside the fallback delay
-		 * keeps its link. Clearing fs_fallback under musb->lock stops
-		 * the reconnect work, which re-reads the flag under the same
-		 * lock before it drops the pullup; the pullup is off while a
-		 * cycle runs, so no SET_CONFIGURATION arrives inside one.
-		 * This runs in hard IRQ context, so the timer is removed
-		 * without waiting for a running handler.
+		/* A host that configures the device while the fallback cycle
+		 * is still pending keeps its link: clearing fs_cycle_pending
+		 * under musb->lock stops the reconnect work, which reads it
+		 * under the same lock before it drops the pullup. A
+		 * configuration after a completed cycle keeps fs_fallback set,
+		 * so the next reset of that session stays at full speed. This
+		 * runs in hard IRQ context, so the timer is removed without
+		 * waiting for a running handler.
 		 */
-		if (musb->fs_fallback) {
+		if (musb->fs_fallback && musb->fs_cycle_pending) {
+			musb->fs_cycle_pending = false;
 			musb->fs_fallback = false;
 			__cancel_delayed_work(&musb->fs_reconnect_work);
 			if (musb_hs_allowed(musb))

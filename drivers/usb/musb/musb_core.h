@@ -443,6 +443,9 @@ struct musb {
 	 */
 	unsigned int		unconfigured_resets;
 	bool			fs_fallback;
+	/* A fallback pullup cycle is scheduled and has not yet run;
+	 * changes under musb->lock. */
+	bool			fs_cycle_pending;
 
 	u8			address;
 	u8			test_mode_nr;

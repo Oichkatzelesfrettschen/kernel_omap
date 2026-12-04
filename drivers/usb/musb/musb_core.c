@@ -752,6 +752,7 @@ b_host:
 		musb->unconfigured_resets = 0;
 		if (musb->fs_fallback) {
 			musb->fs_fallback = false;
+			musb->fs_cycle_pending = false;
 			__cancel_delayed_work(&musb->fs_reconnect_work);
 			if (musb_hs_allowed(musb))
 				musb_writeb(musb->mregs, MUSB_POWER,
