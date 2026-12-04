@@ -4305,7 +4305,15 @@ static int dispc_runtime_suspend(struct device *dev)
 {
 	unsigned long flags;
 
+	/*
+	 * Mask every source before the handler starts refusing register
+	 * access: a level interrupt that stays enabled while DISPC is still
+	 * clocked would be redelivered unacknowledged. The saved context
+	 * then holds an empty mask, and dispc_runtime_resume() programs the
+	 * mask from registered_isr[].
+	 */
 	spin_lock_irqsave(&dispc.irq_lock, flags);
+	dispc_write_reg(DISPC_IRQENABLE, 0);
 	dispc.regs_powered = false;
 	spin_unlock_irqrestore(&dispc.irq_lock, flags);
 
