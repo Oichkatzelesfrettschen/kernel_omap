@@ -744,9 +744,21 @@ b_host:
 				MUSB_MODE(musb), devctl);
 		handled = IRQ_HANDLED;
 
-		/* The session ended: the next host starts at high speed. */
+		/* The session ended: the next host starts at high speed. The
+		 * first reset of the next session chirps from the HSENAB bit
+		 * written here, and no fallback work of this session may cycle
+		 * the next session's pullup.
+		 */
 		musb->unconfigured_resets = 0;
-		musb->fs_fallback = false;
+		if (musb->fs_fallback) {
+			musb->fs_fallback = false;
+			if (musb->fs_reconnect_work.work.func)
+				cancel_delayed_work(&musb->fs_reconnect_work);
+			if (musb_hs_allowed(musb))
+				musb_writeb(musb->mregs, MUSB_POWER,
+					    musb_readb(musb->mregs, MUSB_POWER) |
+					    MUSB_POWER_HSENAB);
+		}
 
 		switch (musb->xceiv->state) {
 		case OTG_STATE_A_HOST:

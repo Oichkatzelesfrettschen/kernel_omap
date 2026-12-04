@@ -1766,8 +1766,11 @@ static void musb_g_fs_reconnect(struct work_struct *work)
 
 	pm_runtime_get_sync(musb->controller);
 
+	/* A disconnect clears fs_fallback; work left from that session must
+	 * not cycle the pullup of the next one.
+	 */
 	spin_lock_irqsave(&musb->lock, flags);
-	if (musb->softconnect && musb->allow_pullup) {
+	if (musb->fs_fallback && musb->softconnect && musb->allow_pullup) {
 		musb_pullup(musb, 0);
 		cycled = true;
 	}
