@@ -15,6 +15,14 @@
 /* try to find source address in routing lookups */
 #define FIB_RULE_FIND_SADDR	0x00010000
 
+/* FRA_UID_RANGE carries this layout and attribute number 20 in mainline
+ * (4.10+); FRA_UID_START and FRA_UID_END remain for older clients.
+ */
+struct fib_rule_uid_range {
+	__u32		start;
+	__u32		end;
+};
+
 struct fib_rule_hdr {
 	__u8		family;
 	__u8		dst_len;
@@ -51,6 +59,7 @@ enum {
 	FRA_OIFNAME,
 	FRA_UID_START,	/* UID range */
 	FRA_UID_END,
+	FRA_UID_RANGE,	/* UID range, struct fib_rule_uid_range */
 	__FRA_MAX
 };
 

@@ -564,10 +564,24 @@ static int fib_check_nh(struct fib_config *cfg, struct fib_info *fi,
 				.flowi4_oif = nh->nh_oif,
 			};
 
+			struct fib_table *tbl = NULL;
+
 			/* It is not necessary, but requires a bit of thinking */
 			if (fl4.flowi4_scope < RT_SCOPE_LINK)
 				fl4.flowi4_scope = RT_SCOPE_LINK;
-			err = fib_lookup(net, &fl4, &res);
+			/* A gateway resolves in the route's own table first, so
+			 * a per-network table that alone holds the connected
+			 * subnet accepts its default route; the policy lookup
+			 * covers gateways in another table, such as local. The
+			 * main table keeps the policy lookup, which consults
+			 * local first and so still rejects a broadcast gateway.
+			 */
+			if (cfg->fc_table && cfg->fc_table != RT_TABLE_MAIN)
+				tbl = fib_get_table(net, cfg->fc_table);
+			err = tbl ? fib_table_lookup(tbl, &fl4, &res,
+						     FIB_LOOKUP_NOREF) : -ENETUNREACH;
+			if (err)
+				err = fib_lookup(net, &fl4, &res);
 			if (err) {
 				rcu_read_unlock();
 				return err;
