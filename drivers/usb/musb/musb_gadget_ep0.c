@@ -659,12 +659,16 @@ __acquires(musb->lock)
 	    le16_to_cpu(ctrlrequest->wValue)) {
 		musb->unconfigured_resets = 0;
 		/* A host that configures the device inside the fallback delay
-		 * keeps its link; the pending pullup cycle would drop a
-		 * working session. A cycle already running stays in effect.
+		 * keeps its link. Clearing fs_fallback under musb->lock stops
+		 * the reconnect work, which re-reads the flag under the same
+		 * lock before it drops the pullup; the pullup is off while a
+		 * cycle runs, so no SET_CONFIGURATION arrives inside one.
+		 * This runs in hard IRQ context, so the timer is removed
+		 * without waiting for a running handler.
 		 */
-		if (musb->fs_fallback && musb->fs_reconnect_work.work.func &&
-		    cancel_delayed_work(&musb->fs_reconnect_work)) {
+		if (musb->fs_fallback) {
 			musb->fs_fallback = false;
+			__cancel_delayed_work(&musb->fs_reconnect_work);
 			if (musb_hs_allowed(musb))
 				musb_writeb(musb->mregs, MUSB_POWER,
 					    musb_readb(musb->mregs, MUSB_POWER) |
