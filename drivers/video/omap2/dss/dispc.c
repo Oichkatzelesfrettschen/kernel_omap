@@ -92,6 +92,8 @@ static struct {
 	u32	fifo_size[MAX_DSS_OVERLAYS];
 
 	spinlock_t irq_lock;
+	/* DISPC registers are accessible; changes under irq_lock. */
+	bool		regs_powered;
 	u32 irq_error_mask;
 	struct omap_dispc_isr_data registered_isr[DISPC_MAX_NR_ISRS];
 	u32 error_irqs;
@@ -3691,25 +3693,22 @@ static void _omap_dispc_write_irqs(u32 mask)
 /* dispc.irq_lock has to be locked by the caller */
 static void _omap_dispc_set_irqs(void)
 {
-	struct device *dev = &dispc.pdev->dev;
 	u32 mask = _omap_dispc_irq_mask();
 
 	/*
 	 * A DISPC register access while the module is runtime suspended
-	 * raises an imprecise external abort. The usage count taken here
-	 * keeps a suspend from starting; while DISPC is suspended or in a
-	 * transition, the saved context takes the mask and
-	 * dispc_runtime_resume() writes it.
+	 * raises an imprecise external abort. regs_powered changes under
+	 * irq_lock inside the runtime PM callbacks, so the check and the
+	 * write cannot straddle a suspend; while DISPC is off, the saved
+	 * context takes the mask and dispc_runtime_resume() writes it.
 	 */
-	pm_runtime_get_noresume(dev);
-	if (dev->power.runtime_status == RPM_ACTIVE) {
+	if (dispc.regs_powered) {
 		_omap_dispc_write_irqs(mask);
 	} else {
 		dispc.ctx[DISPC_IRQENABLE / sizeof(u32)] = mask;
 		pr_info_ratelimited("omapdss DISPC: IRQ mask 0x%08x deferred while suspended\n",
 				    mask);
 	}
-	pm_runtime_put_noidle(dev);
 }
 
 int omap_dispc_register_isr(omap_dispc_isr_t isr, void *arg, u32 mask)
@@ -4294,6 +4293,12 @@ static int omap_dispchw_remove(struct platform_device *pdev)
 
 static int dispc_runtime_suspend(struct device *dev)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&dispc.irq_lock, flags);
+	dispc.regs_powered = false;
+	spin_unlock_irqrestore(&dispc.irq_lock, flags);
+
 	dispc_save_context();
 
 	/*
@@ -4352,6 +4357,7 @@ static int dispc_runtime_resume(struct device *dev)
 	 */
 	spin_lock_irqsave(&dispc.irq_lock, flags);
 	_omap_dispc_write_irqs(_omap_dispc_irq_mask());
+	dispc.regs_powered = true;
 	spin_unlock_irqrestore(&dispc.irq_lock, flags);
 
 	return 0;
