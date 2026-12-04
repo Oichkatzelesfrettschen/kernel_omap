@@ -1763,6 +1763,7 @@ static void musb_g_fs_reconnect(struct work_struct *work)
 					     fs_reconnect_work);
 	unsigned long	flags;
 	bool		cycled = false;
+	bool		pending;
 
 	pm_runtime_get_sync(musb->controller);
 
@@ -1770,7 +1771,9 @@ static void musb_g_fs_reconnect(struct work_struct *work)
 	 * not cycle the pullup of the next one.
 	 */
 	spin_lock_irqsave(&musb->lock, flags);
-	if (musb->fs_fallback && musb->softconnect && musb->allow_pullup) {
+	pending = musb->fs_cycle_pending;
+	musb->fs_cycle_pending = false;
+	if (pending && musb->fs_fallback && musb->softconnect && musb->allow_pullup) {
 		musb_pullup(musb, 0);
 		cycled = true;
 	}
@@ -2304,6 +2307,7 @@ __acquires(musb->lock)
 	if (musb_hs_allowed(musb) && musb_hs_reset_limit &&
 	    ++musb->unconfigured_resets > musb_hs_reset_limit) {
 		musb->fs_fallback = true;
+		musb->fs_cycle_pending = true;
 		musb->unconfigured_resets = 0;
 		dev_warn(musb->controller,
 			 "%u bus resets without configuration; attaching at full speed\n",

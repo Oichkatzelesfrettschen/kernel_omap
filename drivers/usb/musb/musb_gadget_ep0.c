@@ -656,8 +656,30 @@ __acquires(musb->lock)
 	if (retval >= 0 &&
 	    ctrlrequest->bRequestType == (USB_DIR_OUT | USB_TYPE_STANDARD | USB_RECIP_DEVICE) &&
 	    ctrlrequest->bRequest == USB_REQ_SET_CONFIGURATION &&
-	    le16_to_cpu(ctrlrequest->wValue))
+	    le16_to_cpu(ctrlrequest->wValue)) {
 		musb->unconfigured_resets = 0;
+		/* A host that configures the device while the fallback cycle
+		 * is still pending keeps its link: clearing fs_cycle_pending
+		 * under musb->lock stops the reconnect work, which reads it
+		 * under the same lock before it drops the pullup. A
+		 * configuration after a completed cycle keeps fs_fallback set,
+		 * so the next reset of that session stays at full speed. This
+		 * runs in hard IRQ context, so the timer is removed without
+		 * waiting for a running handler.
+		 */
+		if (musb->fs_fallback && musb->fs_cycle_pending) {
+			musb->fs_cycle_pending = false;
+			musb->fs_fallback = false;
+			__cancel_delayed_work(&musb->fs_reconnect_work);
+			if (musb_hs_allowed(musb))
+				musb_writeb(musb->mregs, MUSB_POWER,
+					    musb_readb(musb->mregs, MUSB_POWER) |
+					    MUSB_POWER_HSENAB);
+			dev_info(musb->controller,
+				 "configured at %s speed during the fallback delay; link kept\n",
+				 musb->g.speed == USB_SPEED_HIGH ? "high" : "full");
+		}
+	}
 	return retval;
 }
 
