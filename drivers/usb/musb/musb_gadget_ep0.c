@@ -656,8 +656,24 @@ __acquires(musb->lock)
 	if (retval >= 0 &&
 	    ctrlrequest->bRequestType == (USB_DIR_OUT | USB_TYPE_STANDARD | USB_RECIP_DEVICE) &&
 	    ctrlrequest->bRequest == USB_REQ_SET_CONFIGURATION &&
-	    le16_to_cpu(ctrlrequest->wValue))
+	    le16_to_cpu(ctrlrequest->wValue)) {
 		musb->unconfigured_resets = 0;
+		/* A host that configures the device inside the fallback delay
+		 * keeps its link; the pending pullup cycle would drop a
+		 * working session. A cycle already running stays in effect.
+		 */
+		if (musb->fs_fallback && musb->fs_reconnect_work.work.func &&
+		    cancel_delayed_work(&musb->fs_reconnect_work)) {
+			musb->fs_fallback = false;
+			if (musb_hs_allowed(musb))
+				musb_writeb(musb->mregs, MUSB_POWER,
+					    musb_readb(musb->mregs, MUSB_POWER) |
+					    MUSB_POWER_HSENAB);
+			dev_info(musb->controller,
+				 "configured at %s speed during the fallback delay; link kept\n",
+				 musb->g.speed == USB_SPEED_HIGH ? "high" : "full");
+		}
+	}
 	return retval;
 }
 
