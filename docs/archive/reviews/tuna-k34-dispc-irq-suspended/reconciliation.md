@@ -16,3 +16,5 @@ Head read by every reviewer: 76ec61d80abf. Reviewers: codex (gpt-daybreak-blue-l
 | 10 | Bowser-only pm_runtime_suspended refusal; remove() path; wait_for_irq timeout while suspended (agy) | No change: tuna builds without MACH_OMAP4_BOWSER; remove() is unreachable on tuna (built-in); a wait while suspended timing out is the existing contract | tuna_defconfig |
 
 Advisor (round 1): items 2-4 confirmed; item 1 accepted as an access guard whose branch is unexercised (spurious counter added in job 753); PR body edits for items 6 and 8 applied with gh pr edit after the Advisor call.
+
+Hosted Codex review of dd176f8 (P1, thread on dispc.c:4310): mask the sources before clearing regs_powered, since a level interrupt raised while DISPC is still clocked would be redelivered unacknowledged. Same mechanism as the Advisor's item 2. Fixed in 144c319: suspend writes IRQENABLE = 0 under irq_lock in the section that clears the flag. Job 757 (144c319 + 4ed4393), RAM boot, kallsyms equal to System.map: 50 sleep/wake cycles with 9 early suspends, 0 aborts, 0 WARNING, /proc/irq/57/spurious unhandled 0 throughout; USB probe PASS at 480.
