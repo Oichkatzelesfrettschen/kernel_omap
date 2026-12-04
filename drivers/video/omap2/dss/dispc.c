@@ -3656,10 +3656,9 @@ int dispc_mgr_get_clock_div(enum omap_channel channel,
 }
 
 /* dispc.irq_lock has to be locked by the caller */
-static void _omap_dispc_set_irqs(void)
+static u32 _omap_dispc_irq_mask(void)
 {
 	u32 mask;
-	u32 old_mask;
 	int i;
 	struct omap_dispc_isr_data *isr_data;
 
@@ -3674,11 +3673,43 @@ static void _omap_dispc_set_irqs(void)
 		mask |= isr_data->mask;
 	}
 
+	return mask;
+}
+
+/* dispc.irq_lock has to be locked by the caller, and DISPC must be powered */
+static void _omap_dispc_write_irqs(u32 mask)
+{
+	u32 old_mask;
+
 	old_mask = dispc_read_reg(DISPC_IRQENABLE);
 	/* clear the irqstatus for newly enabled irqs */
 	dispc_write_reg(DISPC_IRQSTATUS, (mask ^ old_mask) & mask);
 
 	dispc_write_reg(DISPC_IRQENABLE, mask);
+}
+
+/* dispc.irq_lock has to be locked by the caller */
+static void _omap_dispc_set_irqs(void)
+{
+	struct device *dev = &dispc.pdev->dev;
+	u32 mask = _omap_dispc_irq_mask();
+
+	/*
+	 * A DISPC register access while the module is runtime suspended
+	 * raises an imprecise external abort. The usage count taken here
+	 * keeps a suspend from starting; while DISPC is suspended or in a
+	 * transition, the saved context takes the mask and
+	 * dispc_runtime_resume() writes it.
+	 */
+	pm_runtime_get_noresume(dev);
+	if (dev->power.runtime_status == RPM_ACTIVE) {
+		_omap_dispc_write_irqs(mask);
+	} else {
+		dispc.ctx[DISPC_IRQENABLE / sizeof(u32)] = mask;
+		pr_info_ratelimited("omapdss DISPC: IRQ mask 0x%08x deferred while suspended\n",
+				    mask);
+	}
+	pm_runtime_put_noidle(dev);
 }
 
 int omap_dispc_register_isr(omap_dispc_isr_t isr, void *arg, u32 mask)
@@ -4281,6 +4312,7 @@ static int dispc_runtime_suspend(struct device *dev)
 
 static int dispc_runtime_resume(struct device *dev)
 {
+	unsigned long flags;
 
 	/*
 	 * OMAP4,5 ERRATUM i740: Mstandby and disconnect protocol issue
@@ -4313,6 +4345,14 @@ static int dispc_runtime_resume(struct device *dev)
 	}
 
 	dispc_restore_context();
+
+	/*
+	 * An ISR registered or unregistered while DISPC was suspended left
+	 * IRQENABLE stale; a resume without context loss skips the restore.
+	 */
+	spin_lock_irqsave(&dispc.irq_lock, flags);
+	_omap_dispc_write_irqs(_omap_dispc_irq_mask());
+	spin_unlock_irqrestore(&dispc.irq_lock, flags);
 
 	return 0;
 }
