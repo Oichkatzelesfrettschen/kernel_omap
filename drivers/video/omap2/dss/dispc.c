@@ -92,6 +92,12 @@ static struct {
 	u32	fifo_size[MAX_DSS_OVERLAYS];
 
 	spinlock_t irq_lock;
+	/*
+	 * Set between the end of dispc_runtime_resume() and the start of
+	 * dispc_runtime_suspend(): code outside those callbacks may touch
+	 * the IRQ registers only while it is set. Changes under irq_lock.
+	 */
+	bool		regs_powered;
 	u32 irq_error_mask;
 	struct omap_dispc_isr_data registered_isr[DISPC_MAX_NR_ISRS];
 	u32 error_irqs;
@@ -3656,10 +3662,9 @@ int dispc_mgr_get_clock_div(enum omap_channel channel,
 }
 
 /* dispc.irq_lock has to be locked by the caller */
-static void _omap_dispc_set_irqs(void)
+static u32 _omap_dispc_irq_mask(void)
 {
 	u32 mask;
-	u32 old_mask;
 	int i;
 	struct omap_dispc_isr_data *isr_data;
 
@@ -3674,11 +3679,40 @@ static void _omap_dispc_set_irqs(void)
 		mask |= isr_data->mask;
 	}
 
+	return mask;
+}
+
+/* dispc.irq_lock has to be locked by the caller, and DISPC must be powered */
+static void _omap_dispc_write_irqs(u32 mask)
+{
+	u32 old_mask;
+
 	old_mask = dispc_read_reg(DISPC_IRQENABLE);
 	/* clear the irqstatus for newly enabled irqs */
 	dispc_write_reg(DISPC_IRQSTATUS, (mask ^ old_mask) & mask);
 
 	dispc_write_reg(DISPC_IRQENABLE, mask);
+}
+
+/* dispc.irq_lock has to be locked by the caller */
+static void _omap_dispc_set_irqs(void)
+{
+	u32 mask = _omap_dispc_irq_mask();
+
+	/*
+	 * Measured on OMAP4460: a DISPC register access while the module
+	 * is runtime suspended raises an imprecise external abort. The
+	 * check and the write share irq_lock with the runtime PM
+	 * callbacks, so they cannot straddle a suspend. While DISPC is
+	 * off, registered_isr[] holds the state, and
+	 * dispc_runtime_resume() programs the mask computed from it.
+	 */
+	if (dispc.regs_powered) {
+		_omap_dispc_write_irqs(mask);
+	} else {
+		pr_info_ratelimited("omapdss DISPC: IRQ mask 0x%08x deferred while suspended\n",
+				    mask);
+	}
 }
 
 int omap_dispc_register_isr(omap_dispc_isr_t isr, void *arg, u32 mask)
@@ -3851,6 +3885,12 @@ static irqreturn_t omap_dispc_irq_handler(int irq, void *arg)
 	struct omap_dispc_isr_data registered_isr[DISPC_MAX_NR_ISRS];
 
 	spin_lock(&dispc.irq_lock);
+
+	/* A shared or late interrupt can arrive while DISPC is off. */
+	if (!dispc.regs_powered) {
+		spin_unlock(&dispc.irq_lock);
+		return IRQ_NONE;
+	}
 
 	irqstatus = dispc_read_reg(DISPC_IRQSTATUS);
 	irqenable = dispc_read_reg(DISPC_IRQENABLE);
@@ -4263,6 +4303,20 @@ static int omap_dispchw_remove(struct platform_device *pdev)
 
 static int dispc_runtime_suspend(struct device *dev)
 {
+	unsigned long flags;
+
+	/*
+	 * Mask every source before the handler starts refusing register
+	 * access: a level interrupt that stays enabled while DISPC is still
+	 * clocked would be redelivered unacknowledged. The saved context
+	 * then holds an empty mask, and dispc_runtime_resume() programs the
+	 * mask from registered_isr[].
+	 */
+	spin_lock_irqsave(&dispc.irq_lock, flags);
+	dispc_write_reg(DISPC_IRQENABLE, 0);
+	dispc.regs_powered = false;
+	spin_unlock_irqrestore(&dispc.irq_lock, flags);
+
 	dispc_save_context();
 
 	/*
@@ -4281,6 +4335,7 @@ static int dispc_runtime_suspend(struct device *dev)
 
 static int dispc_runtime_resume(struct device *dev)
 {
+	unsigned long flags;
 
 	/*
 	 * OMAP4,5 ERRATUM i740: Mstandby and disconnect protocol issue
@@ -4313,6 +4368,16 @@ static int dispc_runtime_resume(struct device *dev)
 	}
 
 	dispc_restore_context();
+
+	/*
+	 * An ISR registered or unregistered while DISPC was suspended left
+	 * IRQENABLE stale: a resume without context loss skips the
+	 * restore, and a restore writes the mask saved at suspend.
+	 */
+	spin_lock_irqsave(&dispc.irq_lock, flags);
+	_omap_dispc_write_irqs(_omap_dispc_irq_mask());
+	dispc.regs_powered = true;
+	spin_unlock_irqrestore(&dispc.irq_lock, flags);
 
 	return 0;
 }
