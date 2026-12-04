@@ -1093,6 +1093,14 @@ module_param_named(hs_reset_limit, musb_hs_reset_limit, uint, 0644);
 MODULE_PARM_DESC(hs_reset_limit,
 	"bus resets without SET_CONFIGURATION before falling back to full speed (0 disables)");
 
+/* Gadget OUT endpoints with packets under 512 bytes read the FIFO by PIO
+ * unless DMA mode 1 applies (see rxstate()).
+ */
+bool musb_fs_rx_pio = true;
+module_param_named(fs_rx_pio, musb_fs_rx_pio, bool, 0644);
+MODULE_PARM_DESC(fs_rx_pio,
+	"read full-speed gadget OUT packets by PIO instead of per-packet DMA");
+
 /*
  * tables defining fifo_mode values.  define more if you like.
  * for host side, make sure both halves of ep1 are set up.
