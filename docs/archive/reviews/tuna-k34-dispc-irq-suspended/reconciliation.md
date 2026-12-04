@@ -18,3 +18,5 @@ Head read by every reviewer: 76ec61d80abf. Reviewers: codex (gpt-daybreak-blue-l
 Advisor (round 1): items 2-4 confirmed; item 1 accepted as an access guard whose branch is unexercised (spurious counter added in job 753); PR body edits for items 6 and 8 applied with gh pr edit after the Advisor call.
 
 Hosted Codex review of dd176f8 (P1, thread on dispc.c:4310): mask the sources before clearing regs_powered, since a level interrupt raised while DISPC is still clocked would be redelivered unacknowledged. Same mechanism as the Advisor's item 2. Fixed in 144c319: suspend writes IRQENABLE = 0 under irq_lock in the section that clears the flag. Job 757 (144c319 + 4ed4393), RAM boot, kallsyms equal to System.map: 50 sleep/wake cycles with 9 early suspends, 0 aborts, 0 WARNING, /proc/irq/57/spurious unhandled 0 throughout; USB probe PASS at 480.
+
+Hosted Codex re-review of 4a3b598: the P1 thread re-listed with the Fixed reply; new P2 (CONFIG_PM_RUNTIME=n leaves regs_powered false): Refuted, arch/arm/mach-omap2/Kconfig:10 has ARCH_OMAP2PLUS select PM_RUNTIME.
