@@ -744,6 +744,22 @@ b_host:
 				MUSB_MODE(musb), devctl);
 		handled = IRQ_HANDLED;
 
+		/* The session ended: the next host starts at high speed. The
+		 * first reset of the next session chirps from the HSENAB bit
+		 * written here, and no fallback work of this session may cycle
+		 * the next session's pullup.
+		 */
+		musb->unconfigured_resets = 0;
+		if (musb->fs_fallback) {
+			musb->fs_fallback = false;
+			if (musb->fs_reconnect_work.work.func)
+				cancel_delayed_work(&musb->fs_reconnect_work);
+			if (musb_hs_allowed(musb))
+				musb_writeb(musb->mregs, MUSB_POWER,
+					    musb_readb(musb->mregs, MUSB_POWER) |
+					    MUSB_POWER_HSENAB);
+		}
+
 		switch (musb->xceiv->state) {
 		case OTG_STATE_A_HOST:
 		case OTG_STATE_A_SUSPEND:
@@ -916,7 +932,9 @@ void musb_start(struct musb *musb)
 	musb_writeb(regs, MUSB_TESTMODE, 0);
 
 	/* put into basic highspeed mode and start session */
-	temp = MUSB_POWER_ISOUPDATE | MUSB_POWER_HSENAB;
+	temp = MUSB_POWER_ISOUPDATE;
+	if (musb_hs_allowed(musb))
+		temp |= MUSB_POWER_HSENAB;
 					/* MUSB_POWER_ENSUSPEND wedges tusb */
 	if (musb->softconnect)
 		temp |= MUSB_POWER_SOFTCONN;
@@ -1009,6 +1027,14 @@ static void musb_shutdown(struct platform_device *pdev)
 	musb_generic_disable(musb);
 	spin_unlock_irqrestore(&musb->lock, flags);
 
+	/* With interrupts off and the handler finished, no bus reset can
+	 * queue the full-speed reconnect again; drain it before the PHY and
+	 * clocks go away. musb_gadget_setup() initializes the work.
+	 */
+	synchronize_irq(musb->nIrq);
+	if (musb->fs_reconnect_work.work.func)
+		cancel_delayed_work_sync(&musb->fs_reconnect_work);
+
 	if (!is_otg_enabled(musb) && is_host_enabled(musb))
 		usb_remove_hcd(musb_to_hcd(musb));
 	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
@@ -1048,6 +1074,24 @@ static ushort __devinitdata fifo_mode = 2;
 /* "modprobe ... fifo_mode=1" etc */
 module_param(fifo_mode, ushort, 0);
 MODULE_PARM_DESC(fifo_mode, "initial endpoint configuration");
+
+/* POWER.HSENAB gates the high-speed chirp during bus reset; with it clear the
+ * controller attaches at full speed, whose 12 Mbit/s signaling tolerates a
+ * marginal cable or connector that fails high-speed transfers.
+ */
+bool musb_fullspeed_only;
+module_param_named(fullspeed_only, musb_fullspeed_only, bool, 0644);
+MODULE_PARM_DESC(fullspeed_only,
+	"always attach at full speed (the automatic fallback is per session)");
+
+/* The USB 2.0 hub driver resets a port at most six times per connect
+ * (four hub_port_init() attempts, two resets each under the new scheme and
+ * one under the old), so the default falls back on the fifth reset.
+ */
+unsigned int musb_hs_reset_limit = 4;
+module_param_named(hs_reset_limit, musb_hs_reset_limit, uint, 0644);
+MODULE_PARM_DESC(hs_reset_limit,
+	"bus resets without SET_CONFIGURATION before falling back to full speed (0 disables)");
 
 /*
  * tables defining fifo_mode values.  define more if you like.
@@ -2343,6 +2387,9 @@ static int musb_suspend(struct device *dev)
 	if (pm_runtime_suspended(dev))
 		return 0;
 #endif
+
+	if (musb->fs_reconnect_work.work.func)
+		cancel_delayed_work_sync(&musb->fs_reconnect_work);
 
 	spin_lock_irqsave(&musb->lock, flags);
 
