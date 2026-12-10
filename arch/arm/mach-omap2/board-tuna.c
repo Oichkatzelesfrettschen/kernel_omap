@@ -457,6 +457,11 @@ static struct omap2_hsmmc_info mmc[] = {
 		.gpio_cd	= -EINVAL,
 		.ocr_mask	= MMC_VDD_165_195 | MMC_VDD_20_21,
 		.nonremovable	= false,
+		/* bcmsdh_sdmmc_suspend() fails system suspend with -EINVAL
+		 * unless the host advertises MMC_PM_KEEP_POWER.
+		 */
+		.pm_caps	= MMC_PM_KEEP_POWER,
+		.built_in	= 1,
 	},
 	{}	/* Terminator */
 };
