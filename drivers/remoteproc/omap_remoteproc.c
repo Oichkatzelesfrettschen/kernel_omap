@@ -515,6 +515,7 @@ err_timers:
 
 put_mbox:
 	omap_mbox_put(oproc->mbox, &oproc->nb);
+	oproc->mbox = NULL;
 	return ret;
 }
 
@@ -568,11 +569,14 @@ static int omap_rproc_stop(struct rproc *rproc)
 		timers[i].odt = NULL;
 	}
 
+	/* omap_mbox_put() frees the mailbox queues; omap_rproc_kick() runs
+	 * again before the next start, when a recovery registers the virtio
+	 * devices, and tells a released mailbox by this pointer.
+	 */
 	omap_mbox_put(oproc->mbox, &oproc->nb);
-
-#ifdef CONFIG_USE_AMAZON_DUCATI
 	oproc->mbox = NULL;
 
+#ifdef CONFIG_USE_AMAZON_DUCATI
 	kthread_stop(oproc->queue_thread);
 	kfifo_free(&oproc->queue_kfifo);
 #else
