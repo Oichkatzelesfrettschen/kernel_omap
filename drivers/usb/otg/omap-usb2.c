@@ -52,7 +52,7 @@ void omap_usb2_set_comparator(struct phy_companion *comparator)
 }
 EXPORT_SYMBOL_GPL(omap_usb2_set_comparator);
 
-static int omap_usb2_suspend(struct usb_phy *, int);
+static int omap_usb2_apply(struct omap_usb *phy);
 
 int omap_usb2_charger_detect(struct phy_companion *comparator)
 {
@@ -60,9 +60,18 @@ int omap_usb2_charger_detect(struct phy_companion *comparator)
 	struct omap_usb *phy = phy_to_omapusb(x);
 	int charger = 0;
 
-	omap_usb2_suspend(x, 0);
+	/* The PMIC VBUS interrupt runs this detection while the MUSB glue
+	 * can resume or suspend the PHY for a gadget session through
+	 * usb_phy_set_suspend(). The PHY stays powered while either user
+	 * holds it, and phy->lock orders the two.
+	 */
+	mutex_lock(&phy->lock);
+	phy->detecting = 1;
+	omap_usb2_apply(phy);
 	charger = omap_usb_charger_detect(phy->control_dev);
-	omap_usb2_suspend(x, 1);
+	phy->detecting = 0;
+	omap_usb2_apply(phy);
+	mutex_unlock(&phy->lock);
 
 	return charger;
 }
@@ -110,10 +119,13 @@ static int omap_usb_set_peripheral(struct usb_otg *otg,
 	return 0;
 }
 
-static int omap_usb2_suspend(struct usb_phy *x, int suspend)
+/* Power the PHY when the gadget session or a charger detection holds it,
+ * and power it down when neither does. Called with phy->lock held.
+ */
+static int omap_usb2_apply(struct omap_usb *phy)
 {
 	u32		ret;
-	struct omap_usb *phy = phy_to_omapusb(x);
+	bool		suspend = !phy->session_on && !phy->detecting;
 
 	if (suspend && !phy->is_suspended) {
 		omap4_usb_phy_power(phy->control_dev, 0);
@@ -159,6 +171,19 @@ err3:
 	return ret;
 }
 
+static int omap_usb2_suspend(struct usb_phy *x, int suspend)
+{
+	struct omap_usb *phy = phy_to_omapusb(x);
+	int ret;
+
+	mutex_lock(&phy->lock);
+	phy->session_on = !suspend;
+	ret = omap_usb2_apply(phy);
+	mutex_unlock(&phy->lock);
+
+	return ret;
+}
+
 static int __devinit omap_usb2_probe(struct platform_device *pdev)
 {
 	struct omap_usb			*phy;
@@ -191,6 +216,7 @@ static int __devinit omap_usb2_probe(struct platform_device *pdev)
 	}
 
 	phy->is_suspended	= 1;
+	mutex_init(&phy->lock);
 	omap4_usb_phy_power(phy->control_dev, 0);
 
 	otg->set_host		= omap_usb_set_host;
