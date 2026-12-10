@@ -1130,9 +1130,28 @@ int hsi_runtime_resume(struct device *dev)
 		dev_dbg(dev, "Context was %slost\n",
 			loss_cnt == hsi_ctrl->context_loss_cnt ? "not " : "");
 
-		if (hsi_ctrl->context_loss_cnt != loss_cnt)
+		if (hsi_ctrl->context_loss_cnt != loss_cnt) {
+			/* TEST ONLY: count restores and log the first few. */
+			static unsigned int test_restores;
+
+			struct hsi_port *tp = &hsi_ctrl->hsi_port[0];
+			int tpn = tp->port_number;
+
 			/* Restore context */
 			hsi_restore_ctx(hsi_ctrl);
+			if (test_restores++ < 40 || test_restores % 50 == 0)
+				dev_info(dev, "hsi-restore n=%u loss %u->%u cawake=%d st=%d acwake=%d 3w=%d sysc=0x%x hsr=0x%x hst=0x%x irq=0x%x dll=0x%x saved=0x%x\n",
+					 test_restores, hsi_ctrl->context_loss_cnt,
+					 loss_cnt, hsi_get_cawake(tp),
+					 tp->cawake_status, tp->acwake_status,
+					 tp->wake_rx_3_wires_mode,
+					 hsi_inl(hsi_ctrl->base, HSI_SYS_SYSCONFIG_REG),
+					 hsi_inl(hsi_ctrl->base, HSI_HSR_MODE_REG(tpn)),
+					 hsi_inl(hsi_ctrl->base, HSI_HST_MODE_REG(tpn)),
+					 hsi_inl(hsi_ctrl->base, HSI_SYS_MPU_ENABLE_REG(tpn, 0)),
+					 hsi_inl(hsi_ctrl->base, HSI_HSR_DLL_REG),
+					 pdata->ctx->dll);
+		}
 	}
 
 	/* HSI device is now fully operational and _must_ be able to */
@@ -1165,6 +1184,18 @@ int hsi_runtime_suspend(struct device *dev)
 
 	/* Save context */
 	hsi_save_ctx(hsi_ctrl);
+	{
+		/* TEST ONLY: state at each runtime suspend. */
+		static unsigned int test_suspends;
+		struct hsi_port *tp = &hsi_ctrl->hsi_port[0];
+
+		if (test_suspends++ < 40 || test_suspends % 50 == 0)
+			dev_info(dev, "hsi-rsuspend n=%u cawake=%d st=%d acwake=%d hsr=0x%x\n",
+				 test_suspends, hsi_get_cawake(tp),
+				 tp->cawake_status, tp->acwake_status,
+				 hsi_inl(hsi_ctrl->base,
+					 HSI_HSR_MODE_REG(tp->port_number)));
+	}
 
 	hsi_ctrl->clock_enabled = false;
 
