@@ -1130,25 +1130,9 @@ int hsi_runtime_resume(struct device *dev)
 		dev_dbg(dev, "Context was %slost\n",
 			loss_cnt == hsi_ctrl->context_loss_cnt ? "not " : "");
 
-		if (hsi_ctrl->context_loss_cnt != loss_cnt) {
-			int i;
-
+		if (hsi_ctrl->context_loss_cnt != loss_cnt)
 			/* Restore context */
 			hsi_restore_ctx(hsi_ctrl);
-
-			/* The restore leaves HSR_MODE in SLEEP. A port whose
-			 * CAWAKE is high and already processed as high gets
-			 * no new CAWAKE edge, so reception is re-enabled here.
-			 */
-			for (i = 0; i < hsi_ctrl->max_p; i++) {
-				struct hsi_port *p = &hsi_ctrl->hsi_port[i];
-
-				if (p->cawake_status == 1 && hsi_get_cawake(p)) {
-					hsi_hsr_resume(hsi_ctrl);
-					break;
-				}
-			}
-		}
 	}
 
 	/* HSI device is now fully operational and _must_ be able to */
