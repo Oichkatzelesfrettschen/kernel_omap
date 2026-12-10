@@ -44,6 +44,9 @@ struct omap_rproc_timers_info {
  * @idle_addr: physical address of the idle register
  * @idle_mask: mask of the idle register
  * @suspend_timeout: max timeout waiting for suspend request respond in msecs
+ * @suspend_addr: physical address of the word RPRC firmware sets once its
+ *		  context is saved
+ * @suspend_mask: mask of that word
  * @ops: start/stop rproc handlers
  * @pool_data: rproc carveout pool data
  * @device_enable: omap-specific handler for enabling a device
@@ -60,6 +63,8 @@ struct omap_rproc_pdata {
 	u32 idle_addr;
 	u32 idle_mask;
 	unsigned long suspend_timeout;
+	u32 suspend_addr;
+	u32 suspend_mask;
 	const struct rproc_ops *ops;
 	struct rproc_mem_pool_data *pool_data;
 	struct omap_rproc_timers_info *timers;

@@ -397,9 +397,15 @@ static int __init omap_rproc_init(void)
 			} else if (omap_total_ram_size() <= SZ_256M){
 				omap4_rproc_data[i].firmware = "ducati-m3-core0_256MB.xem3";
 			}
-			/* The tuna vendor image ships the IPU firmware as ducati-m3.bin. */
-			if (machine_is_tuna())
+			/* The tuna vendor image ships the IPU firmware as
+			 * ducati-m3.bin, an RPRC image that reports a saved
+			 * context in this word of its data.
+			 */
+			if (machine_is_tuna()) {
 				omap4_rproc_data[i].firmware = "ducati-m3.bin";
+				omap4_rproc_data[i].suspend_addr = 0xb3bf02d8;
+				omap4_rproc_data[i].suspend_mask = ~0;
+			}
 		}
 
 		ret = platform_device_add_data(pdev,
