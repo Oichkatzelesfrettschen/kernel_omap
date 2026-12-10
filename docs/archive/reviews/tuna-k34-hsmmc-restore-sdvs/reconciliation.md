@@ -11,3 +11,4 @@ their falsifiers.
 | ios->vdd is 0 when omap_hsmmc_set_ios() resumes the host on its way to MMC_POWER_OFF, before host->power_mode changes, so (1 << 0) selected SDVS18 where the previous code kept SDVS30 | agy; confirmed at omap_hsmmc.c set_ios (pm_runtime_get_sync precedes the power_mode update) | Fixed in ccdf5d2543fc (nonzero ios->vdd required) |
 | The bus-power check read HCTL twice | agy | Fixed in ccdf5d2543fc (one read) |
 | No other SDVS write ORs without a clear; omap_hsmmc_conf_bus_power() clears SDVS_MASK | codex and agy | Accepted |
+| Advisor (last): the diff is sound; validate the reviewed head (783 or later), not 782; replace the SKIP probe with a cable-free trigger; downgrade the #23 and timing claims | advisor | Done: a test-only force_restore knob drives the restore; job 784 (fix) PASS over five cycles, job 785 (no fix) hangs in mmc_start_req. The task 23 link and the "why now" reading are stated as hypotheses in the PR body |
