@@ -84,6 +84,12 @@ void hsi_save_ctx(struct hsi_dev *hsi_ctrl)
 
 	pdata->ctx->sysconfig = hsi_inl(base, HSI_SYS_SYSCONFIG_REG);
 	pdata->ctx->gdd_gcr = hsi_inl(base, HSI_GDD_GCR_REG);
+	/* The receiver DLL holds its locked delay in HSR_DLL; retention with
+	 * logic off resets it, and the CAWAKE-initiated reception that follows
+	 * a restore has no time to relock.
+	 */
+	if (hsi_driver_device_is_hsi(pdev))
+		pdata->ctx->dll = hsi_inl(base, HSI_HSR_DLL_REG);
 
 	for (i = 0; i < pdata->num_ports; i++) {
 		p = &pdata->ctx->pctx[i];
@@ -123,6 +129,8 @@ void hsi_restore_ctx(struct hsi_dev *hsi_ctrl)
 
 	hsi_outl(pdata->ctx->sysconfig, base, HSI_SYS_SYSCONFIG_REG);
 	hsi_outl(pdata->ctx->gdd_gcr, base, HSI_GDD_GCR_REG);
+	if (hsi_driver_device_is_hsi(pdev))
+		hsi_outl(pdata->ctx->dll, base, HSI_HSR_DLL_REG);
 
 	for (i = 0; i < pdata->num_ports; i++) {
 		p = &pdata->ctx->pctx[i];
