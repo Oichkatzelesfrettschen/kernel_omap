@@ -149,8 +149,14 @@ static int omap_usb2_apply(struct omap_usb *phy)
 			dev_err(phy->dev, "Failed to enable wkupclk %d\n", ret);
 			goto err2;
 		}
+		/* Runtime PM is disabled for the PHY from its system suspend
+		 * until device_resume(), while resume_device_irqs() already
+		 * lets the VBUS interrupt thread run. The PHY power and its
+		 * clocks are driven here directly, so the PHY still powers on;
+		 * the usage count taken here is dropped at the next suspend.
+		 */
 		ret = pm_runtime_get_sync(phy->dev);
-		if (ret < 0) {
+		if (ret < 0 && ret != -EACCES) {
 			dev_err(phy->dev, "get_sync failed with err %d\n",
 									ret);
 			goto err1;
