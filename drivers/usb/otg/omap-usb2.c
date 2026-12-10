@@ -67,8 +67,8 @@ int omap_usb2_charger_detect(struct phy_companion *comparator)
 	 */
 	mutex_lock(&phy->lock);
 	phy->detecting = 1;
-	omap_usb2_apply(phy);
-	charger = omap_usb_charger_detect(phy->control_dev);
+	if (!omap_usb2_apply(phy))
+		charger = omap_usb_charger_detect(phy->control_dev);
 	phy->detecting = 0;
 	omap_usb2_apply(phy);
 	mutex_unlock(&phy->lock);
@@ -124,7 +124,7 @@ static int omap_usb_set_peripheral(struct usb_otg *otg,
  */
 static int omap_usb2_apply(struct omap_usb *phy)
 {
-	u32		ret;
+	int		ret;
 	bool		suspend = !phy->session_on && !phy->detecting;
 
 	if (suspend && !phy->is_suspended) {
@@ -164,9 +164,11 @@ static int omap_usb2_apply(struct omap_usb *phy)
 	return 0;
 
 err1:
+	pm_runtime_put_noidle(phy->dev);
 	clk_disable(phy->wkupclk);
 err2:
-	clk_disable(phy->optclk);
+	if (phy->optclk)
+		clk_disable(phy->optclk);
 err3:
 	return ret;
 }
