@@ -835,9 +835,18 @@ static int omap_hsmmc_context_restore(struct omap_hsmmc_host *host)
 	}
 #endif
 
+	/* SDVS18 follows a 1.8 V card supply (omap_hsmmc_switch_opcond()
+	 * selects it from ios->vdd) or a completed 1.8 V signal switch.
+	 * ios->vdd reads 0 when omap_hsmmc_set_ios() resumes the host on its
+	 * way to MMC_POWER_OFF, before host->power_mode changes, and keeps
+	 * SDVS30 then. The field is cleared before the write, because
+	 * SDVS18 | SDVS30 encodes SDVS33, which CAPA does not advertise, and
+	 * the controller then refuses SDBP.
+	 */
 	if (host->pdata->controller_flags & OMAP_HSMMC_SUPPORTS_DUAL_VOLT) {
 		if (host->power_mode != MMC_POWER_OFF &&
-		    (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180))
+		    ((ios->vdd && (1 << ios->vdd) <= MMC_VDD_23_24) ||
+		     ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180))
 			hctl = SDVS18;
 		else
 			hctl = SDVS30;
@@ -850,7 +859,7 @@ static int omap_hsmmc_context_restore(struct omap_hsmmc_host *host)
 		hctl |= DMAS;
 
 	OMAP_HSMMC_WRITE(host->base, HCTL,
-			OMAP_HSMMC_READ(host->base, HCTL) | hctl);
+			(OMAP_HSMMC_READ(host->base, HCTL) & ~SDVS_MASK) | hctl);
 
 	OMAP_HSMMC_WRITE(host->base, CAPA,
 			OMAP_HSMMC_READ(host->base, CAPA) | capa);
@@ -867,6 +876,11 @@ static int omap_hsmmc_context_restore(struct omap_hsmmc_host *host)
 	while ((OMAP_HSMMC_READ(host->base, HCTL) & SDBP) != SDBP
 		&& time_before(jiffies, timeout))
 		;
+
+	value = OMAP_HSMMC_READ(host->base, HCTL);
+	if (!(value & SDBP))
+		dev_err(mmc_dev(host->mmc), "SD bus power off after context restore, HCTL 0x%08x\n",
+			value);
 
 	omap_hsmmc_disable_irq(host);
 
