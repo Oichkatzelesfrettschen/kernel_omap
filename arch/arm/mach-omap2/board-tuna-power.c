@@ -373,7 +373,11 @@ static void charger_set_charge(int state)
 	unsigned long flags;
 
 	spin_lock_irqsave(&charge_en_lock, flags);
-	gpio_set_value(GPIO_CHG_CUR_ADJ, !!(state & PDA_POWER_CHARGE_AC));
+	/* A charging downstream port supplies the AC charge current while
+	 * pda_power reports it as USB.
+	 */
+	gpio_set_value(GPIO_CHG_CUR_ADJ, !!(state & PDA_POWER_CHARGE_AC) ||
+		       ((state & PDA_POWER_CHARGE_USB) && tuna_otg_charging_port()));
 	charger_state = state;
 	set_charge_en(state);
 	spin_unlock_irqrestore(&charge_en_lock, flags);

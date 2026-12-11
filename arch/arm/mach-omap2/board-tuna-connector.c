@@ -329,13 +329,6 @@ static void tuna_ap_usb_attach(struct tuna_otg *tuna_otg)
 	}
 
 	tuna_otg_report(USB_EVENT_VBUS);
-
-	/* A charging downstream port supplies charger current alongside
-	 * the data session; pda_power selects the charge rate from the
-	 * last event.
-	 */
-	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING)
-		tuna_otg_report_power(USB_EVENT_CHARGER);
 }
 
 static void tuna_ap_usb_detach(struct tuna_otg *tuna_otg)
@@ -352,6 +345,9 @@ static void tuna_cp_usb_attach(struct tuna_otg *tuna_otg)
 
 	tuna_mux_usb_to_fsa(true);
 
+	/* The CP path sends no MUSB mailbox event, so the charger report
+	 * stands as the last event and pda_power charges at the AC rate.
+	 */
 	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING)
 		tuna_otg_report_power(USB_EVENT_CHARGER);
 }
@@ -571,6 +567,15 @@ static ssize_t tuna_otg_usb_sel_show(struct device *dev,
 	};
 
 	return sprintf(buf, "%s\n", mode);
+}
+
+/* The MUSB glue sets the PHY last_event to USB_EVENT_VBUS from its mailbox
+ * work after any board report, so pda_power sees a charging downstream
+ * port as USB; the charge-rate callback reads the attached type here.
+ */
+bool tuna_otg_charging_port(void)
+{
+	return tuna_otg_xceiv.current_device == FSA9480_DETECT_USB_CHARGING;
 }
 
 static bool tuna_otg_usb_data_device(struct tuna_otg *tuna_otg)
