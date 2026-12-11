@@ -358,11 +358,20 @@ static struct usb_phy *charger_phy;
 
 static int charger_init(struct device *dev)
 {
+	int ret;
+
+	/* pda_power skips exit when init fails, so the PHY reference is
+	 * taken last.
+	 */
+	ret = gpio_request_array(charger_gpios, ARRAY_SIZE(charger_gpios));
+	if (ret)
+		return ret;
+
 	charger_phy = usb_get_phy(USB_PHY_TYPE_USB2);
 	if (IS_ERR(charger_phy))
 		charger_phy = NULL;
 
-	return gpio_request_array(charger_gpios, ARRAY_SIZE(charger_gpios));
+	return 0;
 }
 
 static void charger_exit(struct device *dev)
