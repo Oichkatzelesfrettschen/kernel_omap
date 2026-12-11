@@ -338,6 +338,12 @@ static void tuna_ap_usb_detach(struct tuna_otg *tuna_otg)
 	tuna_otg_report(USB_EVENT_NONE);
 }
 
+/* Set while a charging downstream port is routed to the CP; the AP sees no
+ * USB session then, so pda_power reads AC-online from this state instead of
+ * the PHY last_event, which the MUSB mailbox work rewrites asynchronously.
+ */
+static bool tuna_otg_cp_charging;
+
 static void tuna_cp_usb_attach(struct tuna_otg *tuna_otg)
 {
 	if (omap4_tuna_get_type() == TUNA_TYPE_MAGURO)
@@ -345,17 +351,21 @@ static void tuna_cp_usb_attach(struct tuna_otg *tuna_otg)
 
 	tuna_mux_usb_to_fsa(true);
 
-	/* The CP path sends no MUSB mailbox event, so the charger report
-	 * stands as the last event and pda_power charges at the AC rate.
-	 */
-	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING)
+	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING) {
+		tuna_otg_cp_charging = true;
 		tuna_otg_report_power(USB_EVENT_CHARGER);
+	}
 }
 
 static void tuna_cp_usb_detach(struct tuna_otg *tuna_otg)
 {
 	if (omap4_tuna_get_type() == TUNA_TYPE_MAGURO)
 		gpio_set_value(GPIO_CP_USB_ON, 0);
+
+	if (tuna_otg_cp_charging) {
+		tuna_otg_cp_charging = false;
+		tuna_otg_report_power(USB_EVENT_NONE);
+	}
 }
 
 static void tuna_usb_host_detach(struct tuna_otg *tuna_otg)
@@ -456,13 +466,10 @@ static void tuna_fsa_usb_detected(int device)
 			/* intentional fall-through */
 		case FSA9480_DETECT_USB:
 		case FSA9480_DETECT_USB_CHARGING:
-			if (tuna_otg->usb_manual_mode == TUNA_MANUAL_USB_MODEM) {
+			if (tuna_otg->usb_manual_mode == TUNA_MANUAL_USB_MODEM)
 				tuna_cp_usb_detach(tuna_otg);
-				if (old_device == FSA9480_DETECT_USB_CHARGING)
-					tuna_otg_report_power(USB_EVENT_NONE);
-			} else {
+			else
 				tuna_ap_usb_detach(tuna_otg);
-			}
 			break;
 		case FSA9480_DETECT_AV_POWERED:
 			tuna_ap_usb_detach(tuna_otg);
@@ -569,13 +576,17 @@ static ssize_t tuna_otg_usb_sel_show(struct device *dev,
 	return sprintf(buf, "%s\n", mode);
 }
 
-/* The MUSB glue sets the PHY last_event to USB_EVENT_VBUS from its mailbox
- * work after any board report, so pda_power sees a charging downstream
- * port as USB; the charge-rate callback reads the attached type here.
+/* The MUSB glue sets the PHY last_event from its mailbox work after any
+ * board report, so the charge callbacks read the attached type here.
  */
 bool tuna_otg_charging_port(void)
 {
 	return tuna_otg_xceiv.current_device == FSA9480_DETECT_USB_CHARGING;
+}
+
+bool tuna_otg_cp_charging_port(void)
+{
+	return tuna_otg_cp_charging;
 }
 
 static bool tuna_otg_usb_data_device(struct tuna_otg *tuna_otg)
