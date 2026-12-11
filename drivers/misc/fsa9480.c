@@ -99,16 +99,11 @@
 #define DEV_AUDIO_2		(1 << 1)
 #define DEV_AUDIO_1		(1 << 0)
 
-/* DEV_USB_CHG is a host or hub port that also answers the charger
- * handshake; the FSA9480 routes D+/D- to DP_Host/DM_Host for it, as for
- * DEV_USB, so it attaches as a USB peripheral.
- */
-#define DEV_USB_MASK		(DEV_USB | DEV_USB_CHG | DEV_JIG_USB_OFF | \
-				 DEV_JIG_USB_ON)
+#define DEV_USB_MASK		(DEV_USB | DEV_JIG_USB_OFF | DEV_JIG_USB_ON)
 #define DEV_UART_MASK		(DEV_UART | DEV_JIG_UART_OFF)
 #define DEV_JIG_MASK		(DEV_JIG_USB_OFF | DEV_JIG_USB_ON | \
 				 DEV_JIG_UART_OFF | DEV_JIG_UART_ON)
-#define DEV_CHARGER_MASK	(DEV_DEDICATED_CHG | DEV_CAR_KIT)
+#define DEV_CHARGER_MASK	(DEV_DEDICATED_CHG | DEV_USB_CHG | DEV_CAR_KIT)
 
 /*
  * Manual Switch
@@ -161,6 +156,7 @@ static const char *device_names[] = {
 	[FSA9480_DETECT_AV_365K]		= "av-365k",
 	[FSA9480_DETECT_AV_365K_CHARGER]	= "av-365k-charger",
 	[FSA9480_DETECT_AV_POWERED]		= "av-powered",
+	[FSA9480_DETECT_USB_CHARGING]		= "usb-charging-port",
 };
 
 struct usbsw_nb_info {
@@ -528,6 +524,15 @@ static int fsa9480_detect_callback(struct otg_id_notifier_block *nb)
 		if (!(nb_info->detect_set->mask & FSA9480_DETECT_UART))
 			goto unhandled;
 		_detected(usbsw, FSA9480_DETECT_UART);
+		goto handled;
+	} else if ((dev_type & DEV_USB_CHG) &&
+		   (nb_info->detect_set->mask & FSA9480_DETECT_USB_CHARGING)) {
+		/* Device Type 1 bit 5 is a charging downstream port: it
+		 * carries USB data and supplies charger current. A detect
+		 * set without FSA9480_DETECT_USB_CHARGING keeps the charger
+		 * classification below.
+		 */
+		_detected(usbsw, FSA9480_DETECT_USB_CHARGING);
 		goto handled;
 	} else if (dev_type & DEV_CHARGER_MASK) {
 		if (!(nb_info->detect_set->mask & FSA9480_DETECT_CHARGER))

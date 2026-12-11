@@ -329,6 +329,13 @@ static void tuna_ap_usb_attach(struct tuna_otg *tuna_otg)
 	}
 
 	tuna_otg_report(USB_EVENT_VBUS);
+
+	/* A charging downstream port supplies charger current alongside
+	 * the data session; pda_power selects the charge rate from the
+	 * last event.
+	 */
+	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING)
+		tuna_otg_report_power(USB_EVENT_CHARGER);
 }
 
 static void tuna_ap_usb_detach(struct tuna_otg *tuna_otg)
@@ -344,6 +351,9 @@ static void tuna_cp_usb_attach(struct tuna_otg *tuna_otg)
 		gpio_set_value(GPIO_CP_USB_ON, 1);
 
 	tuna_mux_usb_to_fsa(true);
+
+	if (tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING)
+		tuna_otg_report_power(USB_EVENT_CHARGER);
 }
 
 static void tuna_cp_usb_detach(struct tuna_otg *tuna_otg)
@@ -410,6 +420,7 @@ static void tuna_fsa_usb_detected(int device)
 		tuna_otg_set_dock_switch(1);
 		/* intentional fall-through */
 	case FSA9480_DETECT_USB:
+	case FSA9480_DETECT_USB_CHARGING:
 		if (tuna_otg->usb_manual_mode == TUNA_MANUAL_USB_MODEM)
 			tuna_cp_usb_attach(tuna_otg);
 		else
@@ -448,10 +459,14 @@ static void tuna_fsa_usb_detected(int device)
 			tuna_otg_set_dock_switch(0);
 			/* intentional fall-through */
 		case FSA9480_DETECT_USB:
-			if (tuna_otg->usb_manual_mode == TUNA_MANUAL_USB_MODEM)
+		case FSA9480_DETECT_USB_CHARGING:
+			if (tuna_otg->usb_manual_mode == TUNA_MANUAL_USB_MODEM) {
 				tuna_cp_usb_detach(tuna_otg);
-			else
+				if (old_device == FSA9480_DETECT_USB_CHARGING)
+					tuna_otg_report_power(USB_EVENT_NONE);
+			} else {
 				tuna_ap_usb_detach(tuna_otg);
+			}
 			break;
 		case FSA9480_DETECT_AV_POWERED:
 			tuna_ap_usb_detach(tuna_otg);
@@ -503,7 +518,8 @@ static void tuna_fsa_usb_detected(int device)
 static struct fsa9480_detect_set fsa_detect_sets[] = {
 	{
 		.prio = TUNA_OTG_ID_FSA9480_PRIO,
-		.mask = FSA9480_DETECT_ALL & ~FSA9480_DETECT_AV_POWERED,
+		.mask = (FSA9480_DETECT_ALL | FSA9480_DETECT_USB_CHARGING) &
+			~FSA9480_DETECT_AV_POWERED,
 	},
 	{
 		.prio = TUNA_OTG_ID_SII9234_FAILED_PRIO,
@@ -557,6 +573,12 @@ static ssize_t tuna_otg_usb_sel_show(struct device *dev,
 	return sprintf(buf, "%s\n", mode);
 }
 
+static bool tuna_otg_usb_data_device(struct tuna_otg *tuna_otg)
+{
+	return tuna_otg->current_device == FSA9480_DETECT_USB ||
+	       tuna_otg->current_device == FSA9480_DETECT_USB_CHARGING;
+}
+
 static ssize_t tuna_otg_usb_sel_store(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t size)
@@ -574,7 +596,7 @@ static ssize_t tuna_otg_usb_sel_store(struct device *dev,
 		/* If we are transitioning from CP USB to AP USB then notify the
 		 * USB stack that is now attached.
 		 */
-		if (tuna_otg->current_device == FSA9480_DETECT_USB &&
+		if (tuna_otg_usb_data_device(tuna_otg) &&
 				old_mode == TUNA_MANUAL_USB_MODEM) {
 			tuna_cp_usb_detach(tuna_otg);
 			tuna_ap_usb_attach(tuna_otg);
@@ -585,7 +607,7 @@ static ssize_t tuna_otg_usb_sel_store(struct device *dev,
 		/* If we are transitioning from AP USB to CP USB then notify the
 		 * USB stack that is has been detached.
 		 */
-		if (tuna_otg->current_device == FSA9480_DETECT_USB &&
+		if (tuna_otg_usb_data_device(tuna_otg) &&
 				(old_mode == TUNA_MANUAL_USB_AP ||
 				old_mode == TUNA_MANUAL_USB_NONE)) {
 			tuna_ap_usb_detach(tuna_otg);
@@ -597,7 +619,7 @@ static ssize_t tuna_otg_usb_sel_store(struct device *dev,
 		/* If we are transitioning from CP USB to AP USB then notify the
 		 * USB stack that it is now attached.
 		 */
-		if (tuna_otg->current_device == FSA9480_DETECT_USB &&
+		if (tuna_otg_usb_data_device(tuna_otg) &&
 				old_mode == TUNA_MANUAL_USB_MODEM) {
 			tuna_cp_usb_detach(tuna_otg);
 			tuna_ap_usb_attach(tuna_otg);

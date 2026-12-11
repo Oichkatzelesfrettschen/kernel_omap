@@ -33,6 +33,8 @@
 #define FSA9480_DETECT_AV_365K			(1 << 5)
 #define FSA9480_DETECT_AV_365K_CHARGER		(1 << 6)
 #define FSA9480_DETECT_AV_POWERED		(1 << 7)
+/* Charging downstream port; reported only to a detect set that names it. */
+#define FSA9480_DETECT_USB_CHARGING		(1 << 8)
 
 #define FSA9480_DETECT_ALL		(FSA9480_DETECT_USB | \
 					 FSA9480_DETECT_USB_HOST | \
