@@ -286,6 +286,13 @@ static int bcm4330_bluetooth_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
+	/* A state set before rfkill_register() marks the switch persistent;
+	 * rfkill_register() otherwise schedules rfkill_sync_work(), which
+	 * applies the global default and unblocks the chip.
+	 */
+	rfkill_set_states(bt_rfkill, true, false);
+	bcm4330_bt_rfkill_set_power(NULL, true);
+
 	rc = rfkill_register(bt_rfkill);
 
 	if (unlikely(rc)) {
@@ -294,9 +301,6 @@ static int bcm4330_bluetooth_probe(struct platform_device *pdev)
 		gpio_free(BT_REG_GPIO);
 		return -1;
 	}
-
-	rfkill_set_states(bt_rfkill, true, false);
-	bcm4330_bt_rfkill_set_power(NULL, true);
 
 	ret = bcm_bt_lpm_init(pdev);
 	if (ret) {
