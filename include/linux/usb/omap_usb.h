@@ -24,6 +24,7 @@
 #define __DRIVERS_OMAP_USB2_H
 
 #include <linux/io.h>
+#include <linux/mutex.h>
 #include <linux/usb/otg.h>
 
 struct usb_dpll_params {
@@ -81,7 +82,10 @@ struct omap_usb {
 	struct device		*control_dev;
 	struct clk		*wkupclk;
 	struct clk		*optclk;
+	struct mutex		lock;	/* session_on, detecting, PHY power */
 	u8			is_suspended:1;
+	u8			session_on:1;
+	u8			detecting:1;
 };
 
 #define	phy_to_omapusb(x)	container_of((x), struct omap_usb, phy)
