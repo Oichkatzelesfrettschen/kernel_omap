@@ -61,6 +61,9 @@
  * completed some essential initialization during its boot. This notification
  * can be used to do state maintainance.
  *
+ * @RP_MBOX_RPRC_SUSPEND: suspend request for firmware booted from an RPRC
+ * image, which answers through its suspend flag and not through the mailbox
+ *
  * @RP_MBOX_SUSPEND: suspend request for the remote processor
  *
  * @RP_MBOX_SUSPEND_FORCED: forced suspend for system suspend request
@@ -85,6 +88,7 @@ enum omap_rp_mbox_messages {
 #ifdef CONFIG_USE_AMAZON_DUCATI
 	RP_MBOX_BOOTINIT_DONE	= 0xFFFFFF07,
 #endif
+	RP_MBOX_RPRC_SUSPEND	= 0xFFFFFF07,
 	RP_MBOX_SUSPEND		= 0xFFFFFF10,
 	RP_MBOX_SUSPEND_FORCED	= 0xFFFFFF11,
 	RP_MBOX_SUSPEND_ACK	= 0xFFFFFF12,

@@ -2206,9 +2206,9 @@ static int rproc_rprc_add_vdevs(struct rproc *rproc, const struct firmware *fw)
 	rproc->rprc = true;
 
 	/*
-	 * The RPRC mailbox set ends at RP_MBOX_ABORT_REQUEST, without the
-	 * suspend request and acks, so the processor stays powered while it
-	 * runs.
+	 * The RPRC mailbox set has no idle-suspend request with an ack, so
+	 * autosuspend stays off; the platform driver suspends the processor
+	 * for system sleep only.
 	 */
 	rproc->auto_suspend_timeout = -1;
 

@@ -86,6 +86,8 @@ struct hwspinlock_info {
  * @suspend_acked: flag that says if the suspend request was acked
  * @suspended: flag that says if rproc suspended
  * @need_kick: flag that says if vrings need to be kicked on resume
+ * @suspend_flag: address of the word RPRC firmware sets on a saved context
+ * @suspend_mask: mask of that word
  * @hwlock_info: virtual addresses of hwspinlock states shared by rproc
  *
  */
@@ -106,6 +108,8 @@ struct omap_rproc {
 	bool suspend_acked;
 	bool suspended;
 	bool need_kick;
+	void __iomem *suspend_flag;
+	u32 suspend_mask;
 	struct hwspinlock_info hwlock_info;
 
 #ifdef CONFIG_USE_AMAZON_DUCATI
@@ -280,7 +284,7 @@ static void omap_rproc_kick(struct rproc *rproc, int vqid)
 		oproc->need_kick = true;
 		return;
 	}
-	/* before the first boot there is no mailbox; the boot kicks again */
+	/* before a start there is no mailbox; the start kicks again */
 	if (IS_ERR_OR_NULL(oproc->mbox)) {
 		dev_dbg(dev, "mbox not initialised yet. Skipping kick.\n");
 		return;
@@ -515,6 +519,7 @@ err_timers:
 
 put_mbox:
 	omap_mbox_put(oproc->mbox, &oproc->nb);
+	oproc->mbox = NULL;
 	return ret;
 }
 
@@ -568,11 +573,15 @@ static int omap_rproc_stop(struct rproc *rproc)
 		timers[i].odt = NULL;
 	}
 
+	/* The final omap_mbox_put() frees the mailbox queues;
+	 * omap_rproc_kick() runs again before the next start, when a
+	 * recovery registers the virtio devices, and tells a released
+	 * mailbox by this pointer.
+	 */
 	omap_mbox_put(oproc->mbox, &oproc->nb);
-
-#ifdef CONFIG_USE_AMAZON_DUCATI
 	oproc->mbox = NULL;
 
+#ifdef CONFIG_USE_AMAZON_DUCATI
 	kthread_stop(oproc->queue_thread);
 	kfifo_free(&oproc->queue_kfifo);
 #else
@@ -620,6 +629,28 @@ static int _suspend(struct rproc *rproc, bool auto_suspend)
 	unsigned long ta = jiffies + to;
 	int ret, i;
 
+	/*
+	 * RPRC firmware takes one request for the idle and the forced case
+	 * and sends no reply: it sets its suspend flag once its context is
+	 * saved and then idles. It answers the suspend messages below with
+	 * RP_MBOX_CRASH.
+	 */
+	if (rproc->rprc) {
+		if (!oproc->suspend_flag || !oproc->idle)
+			return -EBUSY;
+
+		ret = omap_mbox_msg_send(oproc->mbox, RP_MBOX_RPRC_SUSPEND);
+		if (ret)
+			return ret;
+		while (!(readl(oproc->suspend_flag) & oproc->suspend_mask) ||
+		       !_rproc_idled(oproc)) {
+			if (time_after(jiffies, ta))
+				return -EBUSY;
+			schedule();
+		}
+		goto shutdown;
+	}
+
 	init_completion(&oproc->pm_comp);
 	oproc->suspend_acked = false;
 	omap_mbox_msg_send(oproc->mbox,
@@ -645,6 +676,7 @@ static int _suspend(struct rproc *rproc, bool auto_suspend)
 		}
 	}
 
+shutdown:
 	ret = pdata->device_shutdown(pdev);
 	if (ret)
 		return ret;
@@ -826,15 +858,28 @@ static int __devinit omap_rproc_probe(struct platform_device *pdev)
 
 	if (pdata->idle_addr) {
 		oproc->idle = ioremap(pdata->idle_addr, sizeof(u32));
-		if (!oproc->idle)
+		if (!oproc->idle) {
+			ret = -ENOMEM;
 			goto free_rproc;
+		}
 		oproc->idle_mask = pdata->idle_mask;
 	}
 
 	if (pdata->boot_reg) {
 		oproc->boot_reg = ioremap(pdata->boot_reg, sizeof(u32));
-		if (!oproc->boot_reg)
+		if (!oproc->boot_reg) {
+			ret = -ENOMEM;
 			goto iounmap;
+		}
+	}
+
+	if (pdata->suspend_addr) {
+		oproc->suspend_flag = ioremap(pdata->suspend_addr, sizeof(u32));
+		if (!oproc->suspend_flag) {
+			ret = -ENOMEM;
+			goto iounmap;
+		}
+		oproc->suspend_mask = pdata->suspend_mask;
 	}
 
 	platform_set_drvdata(pdev, rproc);
@@ -860,6 +905,8 @@ iounmap:
 		iounmap(oproc->idle);
 	if (oproc->boot_reg)
 		iounmap(oproc->boot_reg);
+	if (oproc->suspend_flag)
+		iounmap(oproc->suspend_flag);
 free_rproc:
 	rproc_free(rproc);
 	return ret;
@@ -875,6 +922,9 @@ static int __devexit omap_rproc_remove(struct platform_device *pdev)
 
 	if (oproc->boot_reg)
 		iounmap(oproc->boot_reg);
+
+	if (oproc->suspend_flag)
+		iounmap(oproc->suspend_flag);
 
 	pm_qos_remove_request(&oproc->bw_req);
 	omap_rproc_remove_lat_request(oproc);
