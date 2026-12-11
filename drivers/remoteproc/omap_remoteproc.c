@@ -284,7 +284,7 @@ static void omap_rproc_kick(struct rproc *rproc, int vqid)
 		oproc->need_kick = true;
 		return;
 	}
-	/* before the first boot there is no mailbox; the boot kicks again */
+	/* before a start there is no mailbox; the start kicks again */
 	if (IS_ERR_OR_NULL(oproc->mbox)) {
 		dev_dbg(dev, "mbox not initialised yet. Skipping kick.\n");
 		return;
@@ -573,9 +573,10 @@ static int omap_rproc_stop(struct rproc *rproc)
 		timers[i].odt = NULL;
 	}
 
-	/* omap_mbox_put() frees the mailbox queues; omap_rproc_kick() runs
-	 * again before the next start, when a recovery registers the virtio
-	 * devices, and tells a released mailbox by this pointer.
+	/* The final omap_mbox_put() frees the mailbox queues;
+	 * omap_rproc_kick() runs again before the next start, when a
+	 * recovery registers the virtio devices, and tells a released
+	 * mailbox by this pointer.
 	 */
 	omap_mbox_put(oproc->mbox, &oproc->nb);
 	oproc->mbox = NULL;
@@ -635,10 +636,12 @@ static int _suspend(struct rproc *rproc, bool auto_suspend)
 	 * RP_MBOX_CRASH.
 	 */
 	if (rproc->rprc) {
-		if (!oproc->suspend_flag)
+		if (!oproc->suspend_flag || !oproc->idle)
 			return -EBUSY;
 
-		omap_mbox_msg_send(oproc->mbox, RP_MBOX_RPRC_SUSPEND);
+		ret = omap_mbox_msg_send(oproc->mbox, RP_MBOX_RPRC_SUSPEND);
+		if (ret)
+			return ret;
 		while (!(readl(oproc->suspend_flag) & oproc->suspend_mask) ||
 		       !_rproc_idled(oproc)) {
 			if (time_after(jiffies, ta))
@@ -855,21 +858,27 @@ static int __devinit omap_rproc_probe(struct platform_device *pdev)
 
 	if (pdata->idle_addr) {
 		oproc->idle = ioremap(pdata->idle_addr, sizeof(u32));
-		if (!oproc->idle)
+		if (!oproc->idle) {
+			ret = -ENOMEM;
 			goto free_rproc;
+		}
 		oproc->idle_mask = pdata->idle_mask;
 	}
 
 	if (pdata->boot_reg) {
 		oproc->boot_reg = ioremap(pdata->boot_reg, sizeof(u32));
-		if (!oproc->boot_reg)
+		if (!oproc->boot_reg) {
+			ret = -ENOMEM;
 			goto iounmap;
+		}
 	}
 
 	if (pdata->suspend_addr) {
 		oproc->suspend_flag = ioremap(pdata->suspend_addr, sizeof(u32));
-		if (!oproc->suspend_flag)
+		if (!oproc->suspend_flag) {
+			ret = -ENOMEM;
 			goto iounmap;
+		}
 		oproc->suspend_mask = pdata->suspend_mask;
 	}
 
