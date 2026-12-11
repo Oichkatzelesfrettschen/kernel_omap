@@ -456,7 +456,11 @@ static struct omap2_hsmmc_info mmc[] = {
 		.gpio_wp	= -EINVAL,
 		.gpio_cd	= -EINVAL,
 		.ocr_mask	= MMC_VDD_165_195 | MMC_VDD_20_21,
-		.nonremovable	= false,
+		/* The driver cuts the chip's power with the card still bound;
+		 * mmc_rescan() after each suspend attempt would then find no
+		 * card and remove it, and nothing detects it again.
+		 */
+		.nonremovable	= true,
 		/* bcmsdh_sdmmc_suspend() fails system suspend with -EINVAL
 		 * unless the host advertises MMC_PM_KEEP_POWER.
 		 */
