@@ -89,6 +89,7 @@ struct gpio_bank {
 	bool is_idle;
 	u32 pending_wakeups;
 	u32 wakeup_enabled;
+	u32 suspend_irqenable;
 
 	void (*set_dataout)(struct gpio_bank *bank, int gpio, int enable);
 	int (*get_context_loss_count)(struct device *dev);
@@ -1627,11 +1628,37 @@ static void omap_gpio_wake_levels(struct gpio_bank *bank, u32 *low, u32 *high)
 	}
 }
 
+/* Writes the interrupt enable bits in mask and leaves bank->context alone. */
+static void omap_gpio_write_irqenable(struct gpio_bank *bank, u32 mask,
+		bool enable)
+{
+	void __iomem *reg = bank->base;
+	u32 l;
+
+	if (enable && bank->regs->set_irqenable) {
+		__raw_writel(mask, reg + bank->regs->set_irqenable);
+		return;
+	}
+	if (!enable && bank->regs->clr_irqenable) {
+		__raw_writel(mask, reg + bank->regs->clr_irqenable);
+		return;
+	}
+
+	reg += bank->regs->irqenable;
+	l = __raw_readl(reg);
+	if (enable != bank->regs->irqenable_inv)
+		l |= mask;
+	else
+		l &= ~mask;
+	__raw_writel(l, reg);
+}
+
 /*
  * Only edges raise a PRCM wakeup from an idle GPIO module.  A bank that keeps
  * context does not pass through omap_gpio_pm_idle(), so system suspend arms
- * edge detection and IRQWAKEN for its wake-enabled level pins here, and resume
- * writes the saved registers back.
+ * edge detection and IRQWAKEN for its wake-enabled level pins here, enables
+ * the interrupt of such a pin that gpio_mask_irq() masked, and resume writes
+ * the saved registers back.
  */
 static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 		bool is_suspending)
@@ -1648,6 +1675,11 @@ static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 			     bank->base + bank->regs->risingdetect);
 		__raw_writel(bank->context.wake_en,
 			     bank->base + bank->regs->wkup_en);
+		if (bank->suspend_irqenable) {
+			omap_gpio_write_irqenable(bank, bank->suspend_irqenable,
+						  false);
+			bank->suspend_irqenable = 0;
+		}
 		return;
 	}
 
@@ -1661,7 +1693,49 @@ static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 		     bank->base + bank->regs->risingdetect);
 	__raw_writel((bank->context.wake_en & bank->wakeup_enabled) |
 		     wake_low | wake_hi, bank->base + bank->regs->wkup_en);
+
+	bank->suspend_irqenable = (wake_low | wake_hi) &
+				  ~bank->context.irqenable1;
+	if (bank->suspend_irqenable)
+		omap_gpio_write_irqenable(bank, bank->suspend_irqenable, true);
 }
+
+#ifdef CONFIG_PM_SLEEP
+/*
+ * A wake-enabled level pin that is already active raises no edge once
+ * suspend arms edge detection, and a level interrupt that fired while lazily
+ * disabled is masked without IRQS_PENDING, so check_wakeup_irqs() passes it.
+ * Syscore suspend runs with interrupts off, after the last point where the
+ * flow handler can mask the pin; abort the suspend so the pin's driver
+ * services the line first.
+ */
+static int omap_gpio_syscore_suspend(void)
+{
+	struct gpio_bank *bank;
+	u32 low, high, datain, active;
+
+	list_for_each_entry(bank, &omap_gpio_list, node) {
+		if (bank->loses_context || !bank->mod_usage ||
+		    !bank->regs->wkup_en)
+			continue;
+
+		omap_gpio_wake_levels(bank, &low, &high);
+		datain = __raw_readl(bank->base + bank->regs->datain);
+		active = (datain & high) | (~datain & low);
+		if (active) {
+			pr_info("gpio: suspend aborted: wake GPIO %d active\n",
+				bank->chip.base + __ffs(active));
+			return -EBUSY;
+		}
+	}
+
+	return 0;
+}
+
+static struct syscore_ops omap_gpio_syscore_ops = {
+	.suspend = omap_gpio_syscore_suspend,
+};
+#endif
 
 void omap2_gpio_prepare_for_idle(int pwr_mode)
 {
@@ -1777,36 +1851,6 @@ static int omap_gpio_runtime_suspend(struct device *dev)
 	omap_gpio_pm_idle(dev);
 	return 0;
 }
-
-#ifdef CONFIG_PM_SLEEP
-/*
- * A wake-enabled level pin that is already active raises no edge once
- * suspend arms edge detection, and a level interrupt that fired while lazily
- * disabled is masked without IRQS_PENDING, so check_wakeup_irqs() passes it.
- * Abort the suspend so the pin's driver services the line first.
- */
-static int omap_gpio_suspend_noirq(struct device *dev)
-{
-	struct platform_device *pdev = to_platform_device(dev);
-	struct gpio_bank *bank = platform_get_drvdata(pdev);
-	u32 low, high, datain, active;
-
-	if (bank->loses_context || !bank->mod_usage || !bank->regs->wkup_en)
-		return 0;
-
-	omap_gpio_wake_levels(bank, &low, &high);
-	datain = __raw_readl(bank->base + bank->regs->datain);
-	active = (datain & high) | (~datain & low);
-	if (active) {
-		dev_info(dev, "suspend aborted: wake GPIO %d active\n",
-			 bank->chip.base + __ffs(active));
-		return -EBUSY;
-	}
-
-	return 0;
-}
-#endif
-
 static int omap_gpio_runtime_resume(struct device *dev)
 {
 	omap_gpio_pm_noidle(dev);
@@ -1816,9 +1860,6 @@ static int omap_gpio_runtime_resume(struct device *dev)
 static const struct dev_pm_ops gpio_pm_ops = {
 	SET_RUNTIME_PM_OPS(omap_gpio_runtime_suspend, omap_gpio_runtime_resume,
 									NULL)
-#ifdef CONFIG_PM_SLEEP
-	.suspend_noirq = omap_gpio_suspend_noirq,
-#endif
 };
 #define OMAP_GPIO_PM_OPS (&gpio_pm_ops)
 #else
@@ -1925,6 +1966,9 @@ static struct platform_driver omap_gpio_driver = {
  */
 static int __init omap_gpio_drv_reg(void)
 {
+#if defined(CONFIG_ARCH_OMAP2PLUS) && defined(CONFIG_PM_SLEEP)
+	register_syscore_ops(&omap_gpio_syscore_ops);
+#endif
 	return platform_driver_register(&omap_gpio_driver);
 }
 postcore_initcall(omap_gpio_drv_reg);
