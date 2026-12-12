@@ -1628,56 +1628,39 @@ static void omap_gpio_wake_levels(struct gpio_bank *bank, u32 *low, u32 *high)
 	}
 }
 
-/* Writes the interrupt enable bits in mask and leaves bank->context alone. */
-static void omap_gpio_write_irqenable(struct gpio_bank *bank, u32 mask,
-		bool enable)
-{
-	void __iomem *reg = bank->base;
-	u32 l;
-
-	if (enable && bank->regs->set_irqenable) {
-		__raw_writel(mask, reg + bank->regs->set_irqenable);
-		return;
-	}
-	if (!enable && bank->regs->clr_irqenable) {
-		__raw_writel(mask, reg + bank->regs->clr_irqenable);
-		return;
-	}
-
-	reg += bank->regs->irqenable;
-	l = __raw_readl(reg);
-	if (enable != bank->regs->irqenable_inv)
-		l |= mask;
-	else
-		l &= ~mask;
-	__raw_writel(l, reg);
-}
-
 /*
- * Only edges raise a PRCM wakeup from an idle GPIO module.  A bank that keeps
- * context does not pass through omap_gpio_pm_idle(), so system suspend arms
- * edge detection and IRQWAKEN for its wake-enabled level pins here, enables
- * the interrupt of such a pin that gpio_mask_irq() masked, and resume writes
- * the saved registers back.
+ * Only edges raise a PRCM wakeup from an idle GPIO module, and a bank that
+ * keeps context does not pass through omap_gpio_pm_idle().  System suspend
+ * therefore arms, for each wake-enabled level pin of such a bank, the edge
+ * that raises the PRCM wakeup for a transition during the sleep and the level
+ * that latches a line already active, which pends the bank interrupt before
+ * the processor sleeps.  A pin that gpio_mask_irq() masked gets its interrupt
+ * enabled for the sleep.  Resume writes the saved registers back.
  */
 static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 		bool is_suspending)
 {
+	void __iomem *base = bank->base;
 	u32 wake_low, wake_hi;
 
 	if (!bank->regs->leveldetect0 || !bank->regs->wkup_en)
 		return;
 
 	if (!is_suspending) {
+		__raw_writel(bank->context.leveldetect0,
+			     base + bank->regs->leveldetect0);
+		__raw_writel(bank->context.leveldetect1,
+			     base + bank->regs->leveldetect1);
 		__raw_writel(bank->context.fallingdetect,
-			     bank->base + bank->regs->fallingdetect);
+			     base + bank->regs->fallingdetect);
 		__raw_writel(bank->context.risingdetect,
-			     bank->base + bank->regs->risingdetect);
-		__raw_writel(bank->context.wake_en,
-			     bank->base + bank->regs->wkup_en);
+			     base + bank->regs->risingdetect);
+		__raw_writel(bank->context.wake_en, base + bank->regs->wkup_en);
 		if (bank->suspend_irqenable) {
-			omap_gpio_write_irqenable(bank, bank->suspend_irqenable,
-						  false);
+			__raw_writel(bank->suspend_irqenable,
+				     base + bank->regs->clr_irqenable);
+			__raw_writel(bank->suspend_irqenable,
+				     base + bank->regs->irqstatus);
 			bank->suspend_irqenable = 0;
 		}
 		return;
@@ -1687,17 +1670,24 @@ static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 	if (!(wake_low | wake_hi))
 		return;
 
+	__raw_writel(bank->context.leveldetect0 | wake_low,
+		     base + bank->regs->leveldetect0);
+	__raw_writel(bank->context.leveldetect1 | wake_hi,
+		     base + bank->regs->leveldetect1);
 	__raw_writel(bank->context.fallingdetect | wake_low,
-		     bank->base + bank->regs->fallingdetect);
+		     base + bank->regs->fallingdetect);
 	__raw_writel(bank->context.risingdetect | wake_hi,
-		     bank->base + bank->regs->risingdetect);
+		     base + bank->regs->risingdetect);
 	__raw_writel((bank->context.wake_en & bank->wakeup_enabled) |
-		     wake_low | wake_hi, bank->base + bank->regs->wkup_en);
+		     wake_low | wake_hi, base + bank->regs->wkup_en);
 
-	bank->suspend_irqenable = (wake_low | wake_hi) &
-				  ~bank->context.irqenable1;
-	if (bank->suspend_irqenable)
-		omap_gpio_write_irqenable(bank, bank->suspend_irqenable, true);
+	if (bank->regs->set_irqenable && bank->regs->clr_irqenable) {
+		bank->suspend_irqenable = (wake_low | wake_hi) &
+					  ~bank->context.irqenable1;
+		if (bank->suspend_irqenable)
+			__raw_writel(bank->suspend_irqenable,
+				     base + bank->regs->set_irqenable);
+	}
 }
 
 #ifdef CONFIG_PM_SLEEP
