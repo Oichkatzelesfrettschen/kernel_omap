@@ -1601,6 +1601,40 @@ static void omap2_gpio_suspend_resume_wkup_bank(struct gpio_bank *bank,
 		__raw_writel(wake_en, bank->base + bank->regs->wkup_en);
 }
 
+/*
+ * Only edges raise a PRCM wakeup from an idle GPIO module.  A bank that keeps
+ * context does not pass through omap_gpio_pm_idle(), so system suspend adds
+ * edge detection for its wake-enabled level pins here, and resume writes the
+ * saved detection registers back.
+ */
+static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
+		bool is_suspending)
+{
+	u32 wake_low, wake_hi;
+
+	if (!bank->regs->leveldetect0 || !bank->regs->wkup_en)
+		return;
+
+	if (!is_suspending) {
+		__raw_writel(bank->context.fallingdetect,
+			     bank->base + bank->regs->fallingdetect);
+		__raw_writel(bank->context.risingdetect,
+			     bank->base + bank->regs->risingdetect);
+		return;
+	}
+
+	wake_low = bank->context.leveldetect0 & bank->context.wake_en &
+		   bank->wakeup_enabled;
+	if (wake_low)
+		__raw_writel(wake_low | bank->context.fallingdetect,
+			     bank->base + bank->regs->fallingdetect);
+	wake_hi = bank->context.leveldetect1 & bank->context.wake_en &
+		  bank->wakeup_enabled;
+	if (wake_hi)
+		__raw_writel(wake_hi | bank->context.risingdetect,
+			     bank->base + bank->regs->risingdetect);
+}
+
 void omap2_gpio_prepare_for_idle(int pwr_mode)
 {
 	struct gpio_bank *bank;
@@ -1614,6 +1648,7 @@ void omap2_gpio_prepare_for_idle(int pwr_mode)
 		if (!bank->loses_context) {
 			if (!idle_task) {
 				omap2_gpio_suspend_resume_wkup_bank(bank, true);
+				omap2_gpio_wkup_bank_edge_wake(bank, true);
 				reconfig_needed |= omap2_gpio_set_wakeupenables(bank,
 									idle_task);
 			}
@@ -1651,6 +1686,7 @@ void omap2_gpio_resume_after_idle(void)
 
 		if (!bank->loses_context) {
 			if (!idle_task) {
+				omap2_gpio_wkup_bank_edge_wake(bank, false);
 				omap2_gpio_suspend_resume_wkup_bank(bank,
 								false);
 				reconfig_needed |= omap2_gpio_clear_wakeupenables(bank,
