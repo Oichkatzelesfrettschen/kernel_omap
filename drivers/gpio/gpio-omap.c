@@ -1845,6 +1845,7 @@ static int omap_gpio_runtime_suspend(struct device *dev)
 	omap_gpio_pm_idle(dev);
 	return 0;
 }
+
 static int omap_gpio_runtime_resume(struct device *dev)
 {
 	omap_gpio_pm_noidle(dev);
