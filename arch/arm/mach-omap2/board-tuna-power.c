@@ -360,7 +360,8 @@ static int charger_init(struct device *dev)
 {
 	int ret;
 
-	/* pda_power skips exit when init fails, so the PHY reference is
+	/*
+	 * pda_power skips exit when init fails, so the PHY reference is
 	 * taken last.
 	 */
 	ret = gpio_request_array(charger_gpios, ARRAY_SIZE(charger_gpios));
