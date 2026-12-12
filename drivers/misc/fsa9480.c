@@ -451,6 +451,22 @@ static void _detected(struct fsa9480_usbsw *usbsw, int device)
 	usbsw->pdata->detected(usbsw->curr_dev);
 }
 
+/* A pulled-low external ID with a USB data type is a misidentified cable
+ * (the board routes ID away from the FSA9480); a reset forces a new
+ * detection cycle.
+ */
+static bool fsa9480_id_misidentified(struct fsa9480_usbsw *usbsw)
+{
+	if (usbsw->pdata->external_id < 0 ||
+	    gpio_get_value(usbsw->pdata->external_id))
+		return false;
+
+	dev_info(&usbsw->client->dev,
+		 "Cable misidentified as a USB-peripheral cable, resetting the FSA9480\n");
+	fsa9480_reset(usbsw);
+	return true;
+}
+
 static int fsa9480_detect_callback(struct otg_id_notifier_block *nb)
 {
 	struct usbsw_nb_info *nb_info =
@@ -506,14 +522,8 @@ static int fsa9480_detect_callback(struct otg_id_notifier_block *nb)
 		 * In the event of a cable misidentification the FSA9480 chip
 		 * will be reset to force a new detection cycle.
 		 */
-		if (usbsw->pdata->external_id >= 0 &&
-				!gpio_get_value(usbsw->pdata->external_id)) {
-			dev_info(&usbsw->client->dev, "Cable misidentified as "
-					"a USB-peripheral cable, resetting the "
-					"FSA9480\n");
-			fsa9480_reset(usbsw);
+		if (fsa9480_id_misidentified(usbsw))
 			goto handled;
-		}
 
 		/* usb peripheral mode */
 		if (!(nb_info->detect_set->mask & FSA9480_DETECT_USB))
@@ -532,6 +542,8 @@ static int fsa9480_detect_callback(struct otg_id_notifier_block *nb)
 		 * set without FSA9480_DETECT_USB_CHARGING keeps the charger
 		 * classification below.
 		 */
+		if (fsa9480_id_misidentified(usbsw))
+			goto handled;
 		_detected(usbsw, FSA9480_DETECT_USB_CHARGING);
 		goto handled;
 	} else if (dev_type & DEV_CHARGER_MASK) {
