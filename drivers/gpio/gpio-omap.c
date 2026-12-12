@@ -1657,10 +1657,14 @@ static void omap2_gpio_wkup_bank_edge_wake(struct gpio_bank *bank,
 			     base + bank->regs->risingdetect);
 		__raw_writel(bank->context.wake_en, base + bank->regs->wkup_en);
 		if (bank->suspend_irqenable) {
+			/*
+			 * Clear the status while the interrupt is still
+			 * enabled, so that a wakeup the sleep latched
+			 * de-asserts and the module can idle again.
+			 */
+			_clear_gpio_irqbank(bank, bank->suspend_irqenable);
 			__raw_writel(bank->suspend_irqenable,
 				     base + bank->regs->clr_irqenable);
-			__raw_writel(bank->suspend_irqenable,
-				     base + bank->regs->irqstatus);
 			bank->suspend_irqenable = 0;
 		}
 		return;
