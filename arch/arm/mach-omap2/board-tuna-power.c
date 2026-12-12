@@ -25,6 +25,7 @@
 #include <linux/i2c/twl6030-gpadc.h>
 #include <linux/delay.h>
 #include <linux/stat.h>
+#include <linux/usb/otg.h>
 
 #include <plat/cpu.h>
 #include <plat/omap-pm.h>
@@ -353,14 +354,51 @@ static int get_bat_temp_by_adc(int *batt_temp)
 	return 0;
 }
 
+static struct usb_phy *charger_phy;
+
 static int charger_init(struct device *dev)
 {
-	return gpio_request_array(charger_gpios, ARRAY_SIZE(charger_gpios));
+	int ret;
+
+	/*
+	 * pda_power skips exit when init fails, so the PHY reference is
+	 * taken last.
+	 */
+	ret = gpio_request_array(charger_gpios, ARRAY_SIZE(charger_gpios));
+	if (ret)
+		return ret;
+
+	charger_phy = usb_get_phy(USB_PHY_TYPE_USB2);
+	if (IS_ERR(charger_phy))
+		charger_phy = NULL;
+
+	return 0;
 }
 
 static void charger_exit(struct device *dev)
 {
 	gpio_free_array(charger_gpios, ARRAY_SIZE(charger_gpios));
+	if (charger_phy)
+		usb_put_phy(charger_phy);
+	charger_phy = NULL;
+}
+
+/*
+ * pda_power reads these in place of its PHY last_event defaults: a charging
+ * downstream port routed to the CP is a charger to the AP, and the MUSB
+ * mailbox work can rewrite last_event after the board reports it.
+ */
+static int charger_is_ac_online(void)
+{
+	return (charger_phy && charger_phy->last_event == USB_EVENT_CHARGER) ||
+	       tuna_otg_cp_charging_port();
+}
+
+static int charger_is_usb_online(void)
+{
+	return charger_phy && !tuna_otg_cp_charging_port() &&
+	       (charger_phy->last_event == USB_EVENT_VBUS ||
+		charger_phy->last_event == USB_EVENT_ENUMERATED);
 }
 
 static void set_charge_en(int state)
@@ -371,9 +409,16 @@ static void set_charge_en(int state)
 static void charger_set_charge(int state)
 {
 	unsigned long flags;
+	bool ac_rate;
 
 	spin_lock_irqsave(&charge_en_lock, flags);
-	gpio_set_value(GPIO_CHG_CUR_ADJ, !!(state & PDA_POWER_CHARGE_AC));
+	/*
+	 * A charging downstream port on the AP path supplies the AC charge
+	 * current while pda_power reports it as USB.
+	 */
+	ac_rate = (state & PDA_POWER_CHARGE_AC) ||
+		  ((state & PDA_POWER_CHARGE_USB) && tuna_otg_charging_port());
+	gpio_set_value(GPIO_CHG_CUR_ADJ, ac_rate);
 	charger_state = state;
 	set_charge_en(state);
 	spin_unlock_irqrestore(&charge_en_lock, flags);
@@ -409,6 +454,8 @@ static const __initdata struct pda_power_pdata charger_pdata = {
 	.init = charger_init,
 	.exit = charger_exit,
 	.set_charge = charger_set_charge,
+	.is_ac_online = charger_is_ac_online,
+	.is_usb_online = charger_is_usb_online,
 	.wait_for_status = 500,
 	.wait_for_charger = 500,
 	.supplied_to = tuna_charger_supplied_to,
