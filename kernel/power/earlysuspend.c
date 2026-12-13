@@ -78,6 +78,18 @@ EXPORT_SYMBOL(unregister_early_suspend);
  */
 static bool early_suspend_complete;
 
+/* True while a "mem" write would grant a suspend. */
+bool early_suspend_completed(void)
+{
+	unsigned long irqflags;
+	bool done;
+
+	spin_lock_irqsave(&state_lock, irqflags);
+	done = early_suspend_complete;
+	spin_unlock_irqrestore(&state_lock, irqflags);
+	return done;
+}
+
 static void early_suspend(struct work_struct *work)
 {
 	struct early_suspend *pos;

@@ -271,6 +271,7 @@ extern struct workqueue_struct *suspend_work_queue;
 extern struct wake_lock main_wake_lock;
 extern suspend_state_t requested_suspend_state;
 bool wake_unlock_if_last(struct wake_lock *lock);
+bool other_wake_lock_active(struct wake_lock *skip);
 #endif
 
 #ifdef CONFIG_USER_WAKELOCK
@@ -286,6 +287,7 @@ ssize_t  wake_unlock_store(struct kobject *kobj, struct kobj_attribute *attr,
 
 #ifdef CONFIG_EARLYSUSPEND
 /* kernel/power/earlysuspend.c */
+bool early_suspend_completed(void);
 void request_suspend_state(suspend_state_t state);
 void suspend_attempt_done(void);
 suspend_state_t get_suspend_state(void);
