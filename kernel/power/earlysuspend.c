@@ -71,6 +71,21 @@ void unregister_early_suspend(struct early_suspend *handler)
 }
 EXPORT_SYMBOL(unregister_early_suspend);
 
+/*
+ * Framework wake locks live in the suspend HAL's counter, out of the kernel's
+ * sight, and the HAL writes "mem" only while that counter is zero and its
+ * wakeup_count write succeeded; state_store() returns at once, so the HAL can
+ * take a wake lock right after the write. A grant is therefore one suspend
+ * that starts now: with another kernel wake lock held it is refused, and the
+ * HAL's next "mem" asks again. Caller holds state_lock.
+ */
+static void grant_one_suspend_locked(void)
+{
+	wake_unlock(&main_wake_lock);
+	if (has_wake_lock(WAKE_LOCK_SUSPEND))
+		wake_lock(&main_wake_lock);
+}
+
 static void early_suspend(struct work_struct *work)
 {
 	struct early_suspend *pos;
@@ -110,7 +125,7 @@ static void early_suspend(struct work_struct *work)
 abort:
 	spin_lock_irqsave(&state_lock, irqflags);
 	if (state == SUSPEND_REQUESTED_AND_SUSPENDED)
-		wake_unlock(&main_wake_lock);
+		grant_one_suspend_locked();
 	spin_unlock_irqrestore(&state_lock, irqflags);
 }
 
@@ -177,22 +192,15 @@ void request_suspend_state(suspend_state_t new_state)
 		wake_lock(&main_wake_lock);
 		queue_work(suspend_work_queue, &late_resume_work);
 	} else if (old_sleep && state == SUSPEND_REQUESTED_AND_SUSPENDED) {
-		/*
-		 * The suspend HAL repeats "mem" only while it holds no wake
-		 * lock and its wakeup_count write succeeded, so each repeat
-		 * grants one more suspend; suspend_attempt_done() takes it
-		 * back once pm_suspend() returns.
-		 */
-		wake_unlock(&main_wake_lock);
+		grant_one_suspend_locked();
 	}
 	requested_suspend_state = new_state;
 	spin_unlock_irqrestore(&state_lock, irqflags);
 }
 
 /*
- * Framework wake locks live in the suspend HAL's counter, out of the kernel's
- * sight; holding main after each attempt keeps the kernel awake until the HAL
- * grants the next suspend with another "mem" write.
+ * Ends the current grant: the suspend worker calls this after each run that
+ * used it, whether pm_suspend() returned or a kernel wake lock stopped it.
  */
 void suspend_attempt_done(void)
 {

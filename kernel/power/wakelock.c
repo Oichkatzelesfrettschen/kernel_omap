@@ -277,6 +277,9 @@ static void suspend(struct work_struct *work)
 	if (has_wake_lock(WAKE_LOCK_SUSPEND)) {
 		if (debug_mask & DEBUG_SUSPEND)
 			pr_info("suspend: abort suspend\n");
+#ifdef CONFIG_EARLYSUSPEND
+		suspend_attempt_done();
+#endif
 		return;
 	}
 
