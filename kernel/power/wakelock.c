@@ -555,11 +555,6 @@ void wake_unlock(struct wake_lock *lock)
 }
 EXPORT_SYMBOL(wake_unlock);
 
-/*
- * Releases a suspend wake lock only while no other one is active, inside the
- * list_lock section that queues the suspend, so the suspend it allows starts
- * at once. Returns true when the lock is released or was already inactive.
- */
 /* Caller must acquire the list_lock spinlock */
 static bool other_wake_lock_active_locked(struct wake_lock *skip)
 {
@@ -591,6 +586,11 @@ bool other_wake_lock_active(struct wake_lock *skip)
 	return active;
 }
 
+/*
+ * Releases a suspend wake lock only while no other one is active, inside the
+ * list_lock section that queues the suspend, so the suspend it allows starts
+ * at once. Returns true when the lock is released or was already inactive.
+ */
 bool wake_unlock_if_last(struct wake_lock *lock)
 {
 	unsigned long irqflags;
