@@ -286,5 +286,6 @@ ssize_t  wake_unlock_store(struct kobject *kobj, struct kobj_attribute *attr,
 #ifdef CONFIG_EARLYSUSPEND
 /* kernel/power/earlysuspend.c */
 void request_suspend_state(suspend_state_t state);
+void suspend_attempt_done(void);
 suspend_state_t get_suspend_state(void);
 #endif

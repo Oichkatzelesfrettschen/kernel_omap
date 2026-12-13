@@ -308,6 +308,10 @@ static void suspend(struct work_struct *work)
 		suspend_short_count = 0;
 	}
 
+#ifdef CONFIG_EARLYSUSPEND
+	suspend_attempt_done();
+#endif
+
 	if (current_event_num == entry_event_num) {
 		if (debug_mask & DEBUG_SUSPEND)
 			pr_info("suspend: pm_suspend returned with no event\n");

@@ -176,8 +176,31 @@ void request_suspend_state(suspend_state_t new_state)
 		state &= ~SUSPEND_REQUESTED;
 		wake_lock(&main_wake_lock);
 		queue_work(suspend_work_queue, &late_resume_work);
+	} else if (old_sleep && state == SUSPEND_REQUESTED_AND_SUSPENDED) {
+		/*
+		 * The suspend HAL repeats "mem" only while it holds no wake
+		 * lock and its wakeup_count write succeeded, so each repeat
+		 * grants one more suspend; suspend_attempt_done() takes it
+		 * back once pm_suspend() returns.
+		 */
+		wake_unlock(&main_wake_lock);
 	}
 	requested_suspend_state = new_state;
+	spin_unlock_irqrestore(&state_lock, irqflags);
+}
+
+/*
+ * Framework wake locks live in the suspend HAL's counter, out of the kernel's
+ * sight; holding main after each attempt keeps the kernel awake until the HAL
+ * grants the next suspend with another "mem" write.
+ */
+void suspend_attempt_done(void)
+{
+	unsigned long irqflags;
+
+	spin_lock_irqsave(&state_lock, irqflags);
+	if (state == SUSPEND_REQUESTED_AND_SUSPENDED)
+		wake_lock(&main_wake_lock);
 	spin_unlock_irqrestore(&state_lock, irqflags);
 }
 
