@@ -270,6 +270,7 @@ static inline void suspend_thaw_processes(void)
 extern struct workqueue_struct *suspend_work_queue;
 extern struct wake_lock main_wake_lock;
 extern suspend_state_t requested_suspend_state;
+bool wake_unlock_if_last(struct wake_lock *lock);
 #endif
 
 #ifdef CONFIG_USER_WAKELOCK

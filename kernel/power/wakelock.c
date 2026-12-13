@@ -506,11 +506,11 @@ void wake_lock_timeout(struct wake_lock *lock, long timeout)
 }
 EXPORT_SYMBOL(wake_lock_timeout);
 
-void wake_unlock(struct wake_lock *lock)
+/* Caller must acquire the list_lock spinlock */
+static void wake_unlock_locked(struct wake_lock *lock)
 {
 	int type;
-	unsigned long irqflags;
-	spin_lock_irqsave(&list_lock, irqflags);
+
 	type = lock->flags & WAKE_LOCK_TYPE_MASK;
 #ifdef CONFIG_WAKELOCK_STAT
 	wake_unlock_stat_locked(lock, 0);
@@ -543,9 +543,50 @@ void wake_unlock(struct wake_lock *lock)
 #endif
 		}
 	}
+}
+
+void wake_unlock(struct wake_lock *lock)
+{
+	unsigned long irqflags;
+
+	spin_lock_irqsave(&list_lock, irqflags);
+	wake_unlock_locked(lock);
 	spin_unlock_irqrestore(&list_lock, irqflags);
 }
 EXPORT_SYMBOL(wake_unlock);
+
+/*
+ * Releases a suspend wake lock only while no other one is active, inside the
+ * list_lock section that queues the suspend, so the suspend it allows starts
+ * at once. Returns true when the lock is released or was already inactive.
+ */
+bool wake_unlock_if_last(struct wake_lock *lock)
+{
+	struct wake_lock *l, *n;
+	unsigned long irqflags;
+	bool last = true;
+
+	spin_lock_irqsave(&list_lock, irqflags);
+	if (!(lock->flags & WAKE_LOCK_ACTIVE))
+		goto out;
+	list_for_each_entry_safe(l, n, &active_wake_locks[WAKE_LOCK_SUSPEND],
+				 link) {
+		if (l == lock)
+			continue;
+		if ((l->flags & WAKE_LOCK_AUTO_EXPIRE) &&
+		    (long)(l->expires - jiffies) <= 0) {
+			expire_wake_lock(l);
+			continue;
+		}
+		last = false;
+		break;
+	}
+	if (last)
+		wake_unlock_locked(lock);
+out:
+	spin_unlock_irqrestore(&list_lock, irqflags);
+	return last;
+}
 
 int wake_lock_active(struct wake_lock *lock)
 {
