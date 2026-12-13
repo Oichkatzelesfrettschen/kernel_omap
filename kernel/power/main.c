@@ -8,6 +8,7 @@
  *
  */
 
+#include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/kobject.h>
 #include <linux/string.h>
@@ -350,6 +351,18 @@ static ssize_t wakeup_count_show(struct kobject *kobj,
 {
 	unsigned int val;
 
+#ifdef CONFIG_EARLYSUSPEND
+	/*
+	 * Kernel wake locks stand outside the wakeup-source count that
+	 * pm_get_wakeup_count() waits on. The suspend HAL reads this file
+	 * before it takes its own lock and writes "mem", and a "mem" granted
+	 * while a kernel wake lock is held is refused, so waiting here times
+	 * the HAL's next request for when its suspend can start.
+	 */
+	while (other_wake_lock_active(&main_wake_lock))
+		if (msleep_interruptible(20))
+			return -EINTR;
+#endif
 	return pm_get_wakeup_count(&val, true) ? sprintf(buf, "%u\n", val) : -EINTR;
 }
 
