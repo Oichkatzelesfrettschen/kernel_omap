@@ -71,6 +71,25 @@ void unregister_early_suspend(struct early_suspend *handler)
 }
 EXPORT_SYMBOL(unregister_early_suspend);
 
+/*
+ * Set once the early-suspend handlers have run for the current sleep request,
+ * cleared by "on"; the suspend HAL's repeated "mem" grants a suspend only then.
+ * Protected by state_lock.
+ */
+static bool early_suspend_complete;
+
+/* True while a "mem" write would grant a suspend. */
+bool early_suspend_completed(void)
+{
+	unsigned long irqflags;
+	bool done;
+
+	spin_lock_irqsave(&state_lock, irqflags);
+	done = early_suspend_complete;
+	spin_unlock_irqrestore(&state_lock, irqflags);
+	return done;
+}
+
 static void early_suspend(struct work_struct *work)
 {
 	struct early_suspend *pos;
@@ -110,7 +129,7 @@ static void early_suspend(struct work_struct *work)
 abort:
 	spin_lock_irqsave(&state_lock, irqflags);
 	if (state == SUSPEND_REQUESTED_AND_SUSPENDED)
-		wake_unlock(&main_wake_lock);
+		early_suspend_complete = true;
 	spin_unlock_irqrestore(&state_lock, irqflags);
 }
 
@@ -174,10 +193,37 @@ void request_suspend_state(suspend_state_t new_state)
 		queue_work(suspend_work_queue, &early_suspend_work);
 	} else if (old_sleep && new_state == PM_SUSPEND_ON) {
 		state &= ~SUSPEND_REQUESTED;
+		early_suspend_complete = false;
 		wake_lock(&main_wake_lock);
 		queue_work(suspend_work_queue, &late_resume_work);
+	} else if (old_sleep && new_state != PM_SUSPEND_ON &&
+		   state == SUSPEND_REQUESTED_AND_SUSPENDED &&
+		   early_suspend_complete) {
+		/*
+		 * Framework wake locks live in the suspend HAL's counter, out
+		 * of the kernel's sight. The HAL writes "mem" only with that
+		 * counter at zero after a successful wakeup_count write, and
+		 * state_store() returns at once, so a framework wake lock can
+		 * follow the write: the grant stands only if its suspend can
+		 * start now, with no other kernel wake lock held.
+		 */
+		wake_unlock_if_last(&main_wake_lock);
 	}
 	requested_suspend_state = new_state;
+	spin_unlock_irqrestore(&state_lock, irqflags);
+}
+
+/*
+ * Ends the current grant: the suspend worker calls this after each run that
+ * used it, whether pm_suspend() returned or a kernel wake lock stopped it.
+ */
+void suspend_attempt_done(void)
+{
+	unsigned long irqflags;
+
+	spin_lock_irqsave(&state_lock, irqflags);
+	if (state == SUSPEND_REQUESTED_AND_SUSPENDED)
+		wake_lock(&main_wake_lock);
 	spin_unlock_irqrestore(&state_lock, irqflags);
 }
 
