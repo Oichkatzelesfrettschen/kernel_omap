@@ -1190,13 +1190,8 @@ retry_send:
 	if (down_timeout(&channel->ack_done_sem, HSI_ACK_DONE_TIMEOUT) < 0) {
 		pr_err("[MIPI-HSI] ch=%d, ack_done timeout\n",
 					channel->channel_id);
-		{
-			/* TEST ONLY: snapshot before the SW reset clears it. */
-			static int test_dumps;
-
-			if (test_dumps++ < 4)
-				hsi_test_dump("ack-timeout");
-		}
+		/* TEST ONLY: snapshot before the SW reset clears it. */
+		hsi_test_dump("ack-timeout");
 
 		list_for_each_entry(iod, &mipi_ld->list_of_io_devices, list)
 			if (iod->format == IPC_FMT)
@@ -1277,6 +1272,7 @@ check_nack:
 				HSI_CLOSE_CONN_DONE_TIMEOUT) < 0) {
 		pr_err("[MIPI-HSI] ch=%d, close conn timeout\n",
 					channel->channel_id);
+		hsi_test_dump("close-timeout");
 
 		channel->send_step = STEP_IDLE;
 		hsi_conn_err_recovery(mipi_ld);

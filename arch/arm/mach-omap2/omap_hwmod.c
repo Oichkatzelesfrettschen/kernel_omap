@@ -1647,6 +1647,10 @@ void omap_hwmod_reconfigure_io_chain(void)
 	spin_unlock_irqrestore(&io_chain_lock, flags);
 }
 
+/* TEST ONLY: number of raw HSI context-register reads to log. */
+int omap_hwmod_test_ctx_budget;
+EXPORT_SYMBOL(omap_hwmod_test_ctx_budget);
+
 static inline void _omap4_inc_context_loss(unsigned int *v)
 {
 
@@ -1681,6 +1685,11 @@ static void _omap4_update_context_lost(struct omap_hwmod *oh)
 
 	if (!r)
 		return;
+
+	if (omap_hwmod_test_ctx_budget > 0 && !strcmp(oh->name, "hsi")) {
+		omap_hwmod_test_ctx_budget--;
+		pr_info("hsi-ctx raw=0x%x\n", r);
+	}
 
 	_omap4_inc_context_loss(&oh->prcm.omap4.context_lost_counter);
 

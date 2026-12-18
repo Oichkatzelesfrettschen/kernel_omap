@@ -35,12 +35,14 @@
 
 #include "hsi_driver.h"
 
-/* TEST ONLY: keep_ctx holds a 300 us wakeup-latency request on the HSI
- * device. The L3INIT table maps 300 us to CSWR, which keeps logic across
- * idle retention, so the HSI context survives while the knob is set.
+/* TEST ONLY: keep_ctx holds a wakeup-latency request of that many us on
+ * the HSI device (0 removes it). The L3INIT table maps 300 us to CSWR and
+ * 20 us to INACTIVE. Each write also re-arms hsi_test_budget, the number of
+ * test log lines the CAWAKE, restore, dump and hwmod context paths may print.
  */
 static struct hsi_dev *test_hsi_ctrl;
 static int test_keep_ctx;
+int hsi_test_budget;
 
 static int test_keep_ctx_set(const char *val, const struct kernel_param *kp)
 {
@@ -50,8 +52,10 @@ static int test_keep_ctx_set(const char *val, const struct kernel_param *kp)
 	if (ret || !test_hsi_ctrl)
 		return ret;
 	err = dev_pm_qos_update_request(&test_hsi_ctrl->dev_pm_qos,
-					test_keep_ctx ? 300 :
+					test_keep_ctx > 0 ? test_keep_ctx :
 					PM_QOS_DEV_LAT_DEFAULT_VALUE);
+	hsi_test_budget = 120;
+	omap_hwmod_test_ctx_budget = 24;
 	dev_info(test_hsi_ctrl->dev, "hsi-keep-ctx %d err=%d loss=%u\n",
 		 test_keep_ctx, err, test_hsi_ctrl->context_loss_cnt);
 	return 0;
@@ -64,20 +68,12 @@ static const struct kernel_param_ops test_keep_ctx_ops = {
 module_param_cb(keep_ctx, &test_keep_ctx_ops, &test_keep_ctx, 0644);
 
 /* TEST ONLY: register snapshot taken by the modem link at an ack timeout. */
-void hsi_test_dump(const char *why)
+static void hsi_test_regs(struct hsi_dev *c, const char *why)
 {
-	struct hsi_dev *c = test_hsi_ctrl;
-	struct hsi_port *p;
-	void __iomem *b;
-	int pn;
+	struct hsi_port *p = &c->hsi_port[0];
+	int pn = p->port_number;
+	void __iomem *b = c->base;
 
-	if (!c)
-		return;
-	p = &c->hsi_port[0];
-	pn = p->port_number;
-	b = c->base;
-	spin_lock_bh(&c->lock);
-	hsi_clocks_enable(c->dev, __func__);
 	dev_info(c->dev, "hsi-dump %s loss=%u cawake=%d st=%d acwake=%d hsr=0x%x rxst=0x%x hsrbuf=0x%x hsrerr=0x%x hst=0x%x txst=0x%x hstbuf=0x%x wake=0x%x stat=0x%x en=0x%x gddst=0x%x gdden=0x%x\n",
 		 why, c->context_loss_cnt, hsi_get_cawake(p), p->cawake_status,
 		 p->acwake_status,
@@ -93,6 +89,18 @@ void hsi_test_dump(const char *why)
 		 hsi_inl(b, HSI_SYS_MPU_ENABLE_REG(pn, 0)),
 		 hsi_inl(b, HSI_SYS_GDD_MPU_IRQ_STATUS_REG),
 		 hsi_inl(b, HSI_SYS_GDD_MPU_IRQ_ENABLE_REG));
+}
+
+void hsi_test_dump(const char *why)
+{
+	struct hsi_dev *c = test_hsi_ctrl;
+
+	if (!c || hsi_test_budget <= 0)
+		return;
+	hsi_test_budget--;
+	spin_lock_bh(&c->lock);
+	hsi_clocks_enable(c->dev, __func__);
+	hsi_test_regs(c, why);
 	hsi_clocks_disable(c->dev, __func__);
 	spin_unlock_bh(&c->lock);
 }
@@ -1203,7 +1211,8 @@ int hsi_runtime_resume(struct device *dev)
 
 			/* Restore context */
 			hsi_restore_ctx(hsi_ctrl);
-			if (test_restores++ < 40 || test_restores % 50 == 0)
+			if (test_restores++ < 40 || test_restores % 50 == 0 ||
+			    hsi_test_budget > 0)
 				dev_info(dev, "hsi-restore n=%u loss %u->%u cawake=%d st=%d acwake=%d 3w=%d sysc=0x%x hsr=0x%x hst=0x%x irq=0x%x dll=0x%x saved=0x%x\n",
 					 test_restores, hsi_ctrl->context_loss_cnt,
 					 loss_cnt, hsi_get_cawake(tp),
@@ -1215,6 +1224,10 @@ int hsi_runtime_resume(struct device *dev)
 					 hsi_inl(hsi_ctrl->base, HSI_SYS_MPU_ENABLE_REG(tpn, 0)),
 					 hsi_inl(hsi_ctrl->base, HSI_HSR_DLL_REG),
 					 pdata->ctx->dll);
+			if (hsi_test_budget > 0) {
+				hsi_test_budget--;
+				hsi_test_regs(hsi_ctrl, "restore");
+			}
 		}
 	}
 

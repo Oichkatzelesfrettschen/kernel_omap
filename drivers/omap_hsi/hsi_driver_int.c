@@ -551,7 +551,8 @@ int hsi_do_cawake_process(struct hsi_port *pport)
 	bool cawake_status = hsi_get_cawake(pport);
 	static unsigned int test_edges;	/* TEST ONLY */
 
-	if (test_edges++ < 200)
+	if (test_edges++ < 200 ||
+	    (hsi_test_budget > 0 && hsi_test_budget--))
 		dev_info(hsi_ctrl->dev, "hsi-cawake n=%u line=%d st=%d 3w=%d\n",
 			 test_edges, cawake_status, pport->cawake_status,
 			 pport->wake_rx_3_wires_mode);

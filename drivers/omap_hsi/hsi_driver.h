@@ -457,4 +457,8 @@ static inline int is_hsi_errata(struct hsi_dev *hsi_ctrl, unsigned int id)
 
 	return IS_HSI_ERRATA(pdata->errata, id);
 }
+/* TEST ONLY: shared log budget, re-armed by the keep_ctx parameter. */
+extern int hsi_test_budget;
+extern int omap_hwmod_test_ctx_budget;
+
 #endif /* __HSI_DRIVER_H__ */
