@@ -35,6 +35,69 @@
 
 #include "hsi_driver.h"
 
+/* TEST ONLY: keep_ctx holds a 300 us wakeup-latency request on the HSI
+ * device. The L3INIT table maps 300 us to CSWR, which keeps logic across
+ * idle retention, so the HSI context survives while the knob is set.
+ */
+static struct hsi_dev *test_hsi_ctrl;
+static int test_keep_ctx;
+
+static int test_keep_ctx_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_int(val, kp);
+	int err;
+
+	if (ret || !test_hsi_ctrl)
+		return ret;
+	err = dev_pm_qos_update_request(&test_hsi_ctrl->dev_pm_qos,
+					test_keep_ctx ? 300 :
+					PM_QOS_DEV_LAT_DEFAULT_VALUE);
+	dev_info(test_hsi_ctrl->dev, "hsi-keep-ctx %d err=%d loss=%u\n",
+		 test_keep_ctx, err, test_hsi_ctrl->context_loss_cnt);
+	return 0;
+}
+
+static const struct kernel_param_ops test_keep_ctx_ops = {
+	.set = test_keep_ctx_set,
+	.get = param_get_int,
+};
+module_param_cb(keep_ctx, &test_keep_ctx_ops, &test_keep_ctx, 0644);
+
+/* TEST ONLY: register snapshot taken by the modem link at an ack timeout. */
+void hsi_test_dump(const char *why)
+{
+	struct hsi_dev *c = test_hsi_ctrl;
+	struct hsi_port *p;
+	void __iomem *b;
+	int pn;
+
+	if (!c)
+		return;
+	p = &c->hsi_port[0];
+	pn = p->port_number;
+	b = c->base;
+	spin_lock_bh(&c->lock);
+	hsi_clocks_enable(c->dev, __func__);
+	dev_info(c->dev, "hsi-dump %s loss=%u cawake=%d st=%d acwake=%d hsr=0x%x rxst=0x%x hsrbuf=0x%x hsrerr=0x%x hst=0x%x txst=0x%x hstbuf=0x%x wake=0x%x stat=0x%x en=0x%x gddst=0x%x gdden=0x%x\n",
+		 why, c->context_loss_cnt, hsi_get_cawake(p), p->cawake_status,
+		 p->acwake_status,
+		 hsi_inl(b, HSI_HSR_MODE_REG(pn)),
+		 hsi_inl(b, HSI_HSR_RXSTATE_REG(pn)),
+		 hsi_inl(b, HSI_HSR_BUFSTATE_REG(pn)),
+		 hsi_inl(b, HSI_HSR_ERROR_REG(pn)),
+		 hsi_inl(b, HSI_HST_MODE_REG(pn)),
+		 hsi_inl(b, HSI_HST_TXSTATE_REG(pn)),
+		 hsi_inl(b, HSI_HST_BUFSTATE_REG(pn)),
+		 hsi_inl(b, HSI_SYS_WAKE_REG(pn)),
+		 hsi_inl(b, HSI_SYS_MPU_STATUS_REG(pn, 0)),
+		 hsi_inl(b, HSI_SYS_MPU_ENABLE_REG(pn, 0)),
+		 hsi_inl(b, HSI_SYS_GDD_MPU_IRQ_STATUS_REG),
+		 hsi_inl(b, HSI_SYS_GDD_MPU_IRQ_ENABLE_REG));
+	hsi_clocks_disable(c->dev, __func__);
+	spin_unlock_bh(&c->lock);
+}
+EXPORT_SYMBOL(hsi_test_dump);
+
 #define HSI_MODULENAME "omap_hsi"
 #define	HSI_DRIVER_VERSION	"0.4.4"
 #define HSI_RESETDONE_MAX_RETRIES	5 /* Max 5*L4 Read cycles waiting for */
@@ -965,6 +1028,7 @@ static int __devinit hsi_platform_device_probe(struct platform_device *pd)
 
 	dev_pm_qos_add_request(hsi_ctrl->dev, &hsi_ctrl->dev_pm_qos,
 			       PM_QOS_DEFAULT_VALUE);
+	test_hsi_ctrl = hsi_ctrl;
 	pm_qos_add_request(&hsi_ctrl->pm_qos, PM_QOS_CPU_DMA_LATENCY,
 			   PM_QOS_DEFAULT_VALUE);
 

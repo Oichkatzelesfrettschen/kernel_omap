@@ -177,6 +177,7 @@ int hsi_read_cancel(struct hsi_device *dev);
 int hsi_poll(struct hsi_device *dev);
 int hsi_unpoll(struct hsi_device *dev);
 int hsi_ioctl(struct hsi_device *dev, unsigned int command, void *arg);
+void hsi_test_dump(const char *why);
 void hsi_close(struct hsi_device *dev);
 void hsi_set_read_cb(struct hsi_device *dev,
 		     void (*read_cb) (struct hsi_device *dev,
