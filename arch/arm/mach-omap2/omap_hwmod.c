@@ -1649,7 +1649,6 @@ void omap_hwmod_reconfigure_io_chain(void)
 
 /* TEST ONLY: number of raw HSI context-register reads to log. */
 int omap_hwmod_test_ctx_budget;
-EXPORT_SYMBOL(omap_hwmod_test_ctx_budget);
 
 static inline void _omap4_inc_context_loss(unsigned int *v)
 {
