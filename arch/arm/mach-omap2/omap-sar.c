@@ -401,7 +401,7 @@ int omap_sar_save(void)
 		/* For errata i719 */
 		omap_usbhs_disable_update_sar();
 	}
-	clkdm_allow_idle(l3init_clkdm);
+	clkdm_release_wakeup(l3init_clkdm);
 
 	/* Save SAR BANK2 */
 	sar_save(sar_ram_layout[1]);

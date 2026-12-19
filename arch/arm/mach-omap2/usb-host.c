@@ -672,7 +672,7 @@ static int usbhs_wakeup_handler(struct omap_hwmod_mux_info *unused)
 static void usbhs_wakeup_work(struct work_struct *unused)
 {
 	pm_runtime_put_sync(&pdev_usbhs->dev);
-	clkdm_allow_idle(l3init_clkdm);
+	clkdm_release_wakeup(l3init_clkdm);
 }
 
 
