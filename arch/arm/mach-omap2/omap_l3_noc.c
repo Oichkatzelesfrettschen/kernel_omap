@@ -86,13 +86,18 @@ static irqreturn_t l3_interrupt_handler(int irq, void *_l3)
 					L3_TARG_STDERRLOG_MAIN);
 			masterid = __raw_readl(l3_targ_base +
 					L3_TARG_STDERRLOG_MSTADDR);
+			for (k = 0; k < NUM_OF_L3_MASTERS; k++) {
+				if (masterid == l3_masters[k].id)
+					master_name =
+						l3_masters[k].name;
+			}
 
 			switch (std_err_main & CUSTOM_ERROR) {
 			case STANDARD_ERROR:
 				target_name =
 					l3_targ_inst_name[i][err_src];
-				WARN(true, "L3 standard error: TARGET:%s at address 0x%x\n",
-					target_name,
+				WARN(true, "L3 standard error: MASTER:%s (0x%x) TARGET:%s at address 0x%x\n",
+					master_name, masterid, target_name,
 					__raw_readl(l3_targ_base +
 						L3_TARG_STDERRLOG_SLVOFSLSB));
 				/* clear the std error log*/
@@ -104,11 +109,6 @@ static irqreturn_t l3_interrupt_handler(int irq, void *_l3)
 			case CUSTOM_ERROR:
 				target_name =
 					l3_targ_inst_name[i][err_src];
-				for (k = 0; k < NUM_OF_L3_MASTERS; k++) {
-					if (masterid == l3_masters[k].id)
-						master_name =
-							l3_masters[k].name;
-				}
 				WARN(true, "L3 custom error: MASTER:%s TARGET:%s\n",
 					master_name, target_name);
 				/* clear the std error log*/
