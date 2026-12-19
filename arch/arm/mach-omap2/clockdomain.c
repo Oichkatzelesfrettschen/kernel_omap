@@ -900,6 +900,41 @@ void clkdm_allow_idle(struct clockdomain *clkdm)
 }
 
 /**
+ * clkdm_release_wakeup - end a clkdm_wakeup() hold
+ * @clkdm: struct clockdomain *
+ *
+ * A domain that supports hardware supervision returns to it through
+ * clkdm_allow_idle(). A software-supervised domain drops the hold that
+ * clkdm_wakeup() set and sleeps now when no clock in it is enabled; with
+ * a clock enabled, the disable that brings the use count to zero sleeps
+ * it. No return value.
+ */
+void clkdm_release_wakeup(struct clockdomain *clkdm)
+{
+	unsigned long flags;
+
+	if (!clkdm)
+		return;
+
+	if (clkdm->flags & CLKDM_CAN_ENABLE_AUTO) {
+		clkdm_allow_idle(clkdm);
+		return;
+	}
+
+	spin_lock_irqsave(&clkdm->lock, flags);
+	clkdm->_flags &= ~_CLKDM_FLAG_FORCE_NO_SLEEP;
+	if ((clkdm->flags & CLKDM_CAN_FORCE_SLEEP) &&
+	    !(clkdm->flags & CLKDM_SKIP_MANUAL_TRANS) &&
+	    arch_clkdm && arch_clkdm->clkdm_sleep &&
+	    atomic_read(&clkdm->usecount) == 0) {
+		arch_clkdm->clkdm_sleep(clkdm);
+		pwrdm_wait_transition(clkdm->pwrdm.ptr);
+		pwrdm_state_high2low_counter_update(clkdm->pwrdm.ptr);
+	}
+	spin_unlock_irqrestore(&clkdm->lock, flags);
+}
+
+/**
  * clkdm_deny_idle - disable hwsup idle transitions for clkdm
  * @clkdm: struct clockdomain *
  *
