@@ -88,7 +88,7 @@ static u32 l3_targ_inst_clk3[] = {
 
 static struct l3_masters_data {
 	u32 id;
-	char name[10];
+	char name[11];
 } l3_masters[] = {
 	{ 0x0 , "MPU"},
 	{ 0x10, "CS_ADP"},
