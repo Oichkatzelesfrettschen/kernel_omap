@@ -900,3 +900,20 @@ Licence:
 Found in hex form in kernel source.
 
 --------------------------------------------------------------------------
+
+Driver: mms_ts - MELFAS MMS144 touchscreen controller
+
+File: melfas/mms144_ts_rev31.fw
+File: melfas/mms144_ts_rev32.fw
+
+Licence:
+
+  Copyright (c) 2011 by MELFAS, Inc. All right reserved.
+
+  Permission is hereby granted for the distribution of this firmware data
+  in hexadecimal or equivalent format, provided this copyright notice is
+  accompanying it.
+
+Found in hex form in kernel source.
+
+--------------------------------------------------------------------------
