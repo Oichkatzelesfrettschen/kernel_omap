@@ -1547,9 +1547,9 @@ static int _ocp_softreset(struct omap_hwmod *oh)
 	_write_sysconfig(v, oh);
 
 	/*
-	 * The module accepts no OCP access until the reset completes; ISS
-	 * needs 100 OCP clock cycles (srst_udelay), and an earlier SYSCONFIG
-	 * write raises an L3 standard error on its target port.
+	 * No SYSCONFIG write may reach the module before its reset completes:
+	 * ISS needs 100 OCP clock cycles (srst_udelay holds that time in usec),
+	 * and an earlier write raises an L3 standard error on its target port.
 	 */
 	if (oh->class->sysc->srst_udelay)
 		udelay(oh->class->sysc->srst_udelay);
