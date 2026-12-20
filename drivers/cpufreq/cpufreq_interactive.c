@@ -33,6 +33,7 @@
 #include <asm/cputime.h>
 
 #define CREATE_TRACE_POINTS
+#include <linux/ratelimit.h>
 #include <trace/events/cpufreq_interactive.h>
 
 static int active_count;
@@ -55,6 +56,8 @@ struct cpufreq_interactive_cpuinfo {
 	u64 hispeed_validate_time;
 	struct rw_semaphore enable_sem;
 	int governor_enabled;
+	const char *reset_site;
+	unsigned long reset_jiffies;
 };
 
 static DEFINE_PER_CPU(struct cpufreq_interactive_cpuinfo, cpuinfo);
@@ -168,7 +171,7 @@ static inline cputime64_t get_cpu_idle_time(unsigned int cpu,
 }
 
 static void cpufreq_interactive_timer_resched(
-	struct cpufreq_interactive_cpuinfo *pcpu)
+	struct cpufreq_interactive_cpuinfo *pcpu, const char *site)
 {
 	unsigned long expires;
 	unsigned long flags;
@@ -179,6 +182,8 @@ static void cpufreq_interactive_timer_resched(
 				     &pcpu->time_in_idle_timestamp);
 	pcpu->cputime_speedadj = 0;
 	pcpu->cputime_speedadj_timestamp = pcpu->time_in_idle_timestamp;
+	pcpu->reset_site = site;
+	pcpu->reset_jiffies = jiffies;
 	expires = jiffies + usecs_to_jiffies(timer_rate);
 	mod_timer_pinned(&pcpu->cpu_timer, expires);
 
@@ -213,6 +218,8 @@ static void cpufreq_interactive_timer_start(int cpu)
 		get_cpu_idle_time(cpu, &pcpu->time_in_idle_timestamp);
 	pcpu->cputime_speedadj = 0;
 	pcpu->cputime_speedadj_timestamp = pcpu->time_in_idle_timestamp;
+	pcpu->reset_site = "start";
+	pcpu->reset_jiffies = jiffies;
 	spin_unlock_irqrestore(&pcpu->load_lock, flags);
 }
 
@@ -378,6 +385,9 @@ static void cpufreq_interactive_timer(unsigned long data)
 	unsigned int index;
 	unsigned long flags;
 	bool boosted;
+	u64 reset_ts;
+	const char *reset_site;
+	unsigned long reset_jiffies;
 
 	if (!down_read_trylock(&pcpu->enable_sem))
 		return;
@@ -388,7 +398,15 @@ static void cpufreq_interactive_timer(unsigned long data)
 	now = update_load(data);
 	delta_time = (unsigned int)(now - pcpu->cputime_speedadj_timestamp);
 	cputime_speedadj = pcpu->cputime_speedadj;
+	reset_ts = pcpu->cputime_speedadj_timestamp;
+	reset_site = pcpu->reset_site;
+	reset_jiffies = pcpu->reset_jiffies;
 	spin_unlock_irqrestore(&pcpu->load_lock, flags);
+
+	if (!delta_time)
+		pr_warn_ratelimited("interactive: zero window cpu%lu now=%llu reset=%llu site=%s reset_jiffies=%lu jiffies=%lu softirq=%d\n",
+				    data, now, reset_ts, reset_site ? reset_site : "none",
+				    reset_jiffies, jiffies, in_softirq() ? 1 : 0);
 
 	if (WARN_ON_ONCE(!delta_time))
 		goto rearm;
@@ -489,7 +507,7 @@ rearm_if_notmax:
 
 rearm:
 	if (!timer_pending(&pcpu->cpu_timer))
-		cpufreq_interactive_timer_resched(pcpu);
+		cpufreq_interactive_timer_resched(pcpu, "rearm");
 
 exit:
 	up_read(&pcpu->enable_sem);
@@ -521,7 +539,7 @@ static void cpufreq_interactive_idle_start(void)
 		 * the CPUFreq driver.
 		 */
 		if (!pending)
-			cpufreq_interactive_timer_resched(pcpu);
+			cpufreq_interactive_timer_resched(pcpu, "idle_start");
 	}
 
 	up_read(&pcpu->enable_sem);
@@ -541,7 +559,7 @@ static void cpufreq_interactive_idle_end(void)
 
 	/* Arm the timer for 1-2 ticks later if not already. */
 	if (!timer_pending(&pcpu->cpu_timer)) {
-		cpufreq_interactive_timer_resched(pcpu);
+		cpufreq_interactive_timer_resched(pcpu, "idle_end");
 	} else if (time_after_eq(jiffies, pcpu->cpu_timer.expires)) {
 		del_timer(&pcpu->cpu_timer);
 		del_timer(&pcpu->cpu_slack_timer);
