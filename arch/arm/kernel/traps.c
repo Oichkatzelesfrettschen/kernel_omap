@@ -32,6 +32,7 @@
 #include <asm/unistd.h>
 #include <asm/traps.h>
 #include <asm/unwind.h>
+#include <asm/stacktrace.h>
 #include <asm/tls.h>
 #include <asm/system_misc.h>
 
@@ -84,6 +85,53 @@ static int verify_stack(unsigned long sp)
 
 	return 0;
 }
+
+#ifdef __clang__
+/*
+ * Clang frame records are {fp, lr} with fp pointing at the saved fp, which
+ * c_backtrace() cannot follow, so walk them through unwind_frame(). A
+ * function entered from the exception entry code has its record directly
+ * below the struct pt_regs that the entry code pushed.
+ */
+static noinline void clang_backtrace(struct pt_regs *regs,
+				     struct task_struct *tsk)
+{
+	struct stackframe frame;
+
+	frame.lr = 0;
+	if (regs) {
+		frame.fp = regs->ARM_fp;
+		frame.sp = regs->ARM_sp;
+		frame.pc = regs->ARM_pc;
+	} else if (tsk != current) {
+		frame.fp = thread_saved_fp(tsk);
+		frame.sp = thread_saved_sp(tsk);
+		frame.pc = thread_saved_pc(tsk);
+	} else {
+		frame.fp = (unsigned long)__builtin_frame_address(0);
+		frame.sp = current_stack_pointer;
+		frame.pc = (unsigned long)clang_backtrace;
+	}
+
+	while (1) {
+		unsigned long where = frame.pc;
+		unsigned long record = frame.fp;
+
+		if (unwind_frame(&frame) < 0)
+			break;
+#ifdef CONFIG_KALLSYMS
+		printk("[<%08lx>] (%pS) from [<%08lx>] (%pS)\n",
+		       where, (void *)where, frame.pc, (void *)frame.pc);
+#else
+		printk("Function entered at [<%08lx>] from [<%08lx>]\n",
+		       where, frame.pc);
+#endif
+		if (in_exception_text(where))
+			dump_mem("", "Exception stack", record + 8,
+				 record + 8 + sizeof(struct pt_regs));
+	}
+}
+#endif
 #endif
 
 /*
@@ -174,7 +222,7 @@ static inline void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 #else
 static void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 {
-	unsigned int fp, mode;
+	unsigned int fp, mode __maybe_unused;
 	int ok = 1;
 
 	printk("Backtrace: ");
@@ -203,8 +251,13 @@ static void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 		printk("frame pointer underflow");
 	printk("\n");
 
+#ifdef __clang__
+	if (ok)
+		clang_backtrace(regs, tsk);
+#else
 	if (ok)
 		c_backtrace(fp, mode);
+#endif
 }
 #endif
 
