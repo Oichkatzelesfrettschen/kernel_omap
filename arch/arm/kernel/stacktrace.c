@@ -20,6 +20,13 @@
  *
  * Note that with framepointer enabled, even the leaf functions have the same
  * prologue and epilogue, therefore we can ignore the LR value in this case.
+ *
+ * Clang pushes a two-word frame record instead, with fp pointing at the
+ * saved fp and the return address in the word above it:
+ *	push	{..., fp, lr}
+ *	add	fp, sp, #x
+ * The caller's sp is fp + 8 or higher, so each step moves the lower bound
+ * up by at least the record and the walk ends.
  */
 int notrace unwind_frame(struct stackframe *frame)
 {
@@ -30,6 +37,16 @@ int notrace unwind_frame(struct stackframe *frame)
 	low = frame->sp;
 	high = ALIGN(low, THREAD_SIZE);
 
+#ifdef __clang__
+	/* check current frame pointer is within bounds */
+	if (fp < low || fp > high - 8 || (fp & 3))
+		return -EINVAL;
+
+	/* restore the registers from the frame record */
+	frame->sp = fp + 8;
+	frame->fp = *(unsigned long *)(fp);
+	frame->pc = *(unsigned long *)(fp + 4);
+#else
 	/* check current frame pointer is within bounds */
 	if (fp < low + 12 || fp > high - 4)
 		return -EINVAL;
@@ -38,6 +55,7 @@ int notrace unwind_frame(struct stackframe *frame)
 	frame->fp = *(unsigned long *)(fp - 12);
 	frame->sp = *(unsigned long *)(fp - 8);
 	frame->pc = *(unsigned long *)(fp - 4);
+#endif
 
 	return 0;
 }
