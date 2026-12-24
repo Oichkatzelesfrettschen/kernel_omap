@@ -102,6 +102,7 @@ struct musb_ep;
 extern irqreturn_t musb_g_ep0_irq(struct musb *);
 
 extern bool musb_fullspeed_only;
+extern bool musb_fs_rx_pio;
 extern unsigned int musb_hs_reset_limit;extern void musb_g_tx(struct musb *, u8);
 extern void musb_g_rx(struct musb *, u8);
 extern void musb_g_reset(struct musb *);
