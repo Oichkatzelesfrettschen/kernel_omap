@@ -95,8 +95,8 @@ static int verify_stack(unsigned long sp)
  *
  * unwind_frame() loads without an exception fixup, unlike c_backtrace(), so
  * the walk starts only from an sp inside the task's own THREAD_SIZE stack.
- * Its bound is then the top of that stack, and every load stays in mapped
- * stack pages, which keeps a corrupt frame from faulting again under die().
+ * Its bound is then the top of that stack, so its own loads stay in stack
+ * pages; dump_mem() reads through __get_user(); neither faults under die().
  */
 static noinline void clang_backtrace(struct pt_regs *regs,
 				     struct task_struct *tsk)
