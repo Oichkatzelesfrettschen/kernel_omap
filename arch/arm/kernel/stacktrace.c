@@ -26,7 +26,9 @@
  *	push	{..., fp, lr}
  *	add	fp, sp, #x
  * The caller's sp is fp + 8 or higher, so each step moves the lower bound
- * up by at least the record and the walk ends.
+ * up by at least the record and the walk ends. An sp in the last THREAD_SIZE
+ * block of the address space aligns up to 0, and an aligned sp aligns to
+ * itself; high <= low rejects both before high - 8 can wrap.
  */
 int notrace unwind_frame(struct stackframe *frame)
 {
@@ -39,7 +41,7 @@ int notrace unwind_frame(struct stackframe *frame)
 
 #ifdef __clang__
 	/* check current frame pointer is within bounds */
-	if (fp < low || fp > high - 8 || (fp & 3))
+	if (high <= low || fp < low || fp > high - 8 || (fp & 3))
 		return -EINVAL;
 
 	/* restore the registers from the frame record */
