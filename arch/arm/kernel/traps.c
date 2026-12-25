@@ -92,10 +92,16 @@ static int verify_stack(unsigned long sp)
  * c_backtrace() cannot follow, so walk them through unwind_frame(). A
  * function entered from the exception entry code has its record directly
  * below the struct pt_regs that the entry code pushed.
+ *
+ * unwind_frame() loads without an exception fixup, unlike c_backtrace(), so
+ * the walk starts only from an sp inside the task's own THREAD_SIZE stack.
+ * Its bound is then the top of that stack, and every load stays in mapped
+ * stack pages, which keeps a corrupt frame from faulting again under die().
  */
 static noinline void clang_backtrace(struct pt_regs *regs,
 				     struct task_struct *tsk)
 {
+	unsigned long stack = (unsigned long)task_stack_page(tsk);
 	struct stackframe frame;
 
 	frame.lr = 0;
@@ -111,6 +117,12 @@ static noinline void clang_backtrace(struct pt_regs *regs,
 		frame.fp = (unsigned long)__builtin_frame_address(0);
 		frame.sp = current_stack_pointer;
 		frame.pc = (unsigned long)clang_backtrace;
+	}
+
+	if (frame.sp < stack || frame.sp >= stack + THREAD_SIZE) {
+		printk("stack pointer 0x%08lx outside the task stack\n",
+		       frame.sp);
+		return;
 	}
 
 	while (1) {
