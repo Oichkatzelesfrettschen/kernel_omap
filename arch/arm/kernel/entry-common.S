@@ -151,6 +151,17 @@ ENDPROC(ret_from_fork)
 #endif
 #endif
 
+/*
+ * Offset from fp to the saved lr of the instrumented function.  GCC's APCS
+ * frame has fp at the saved pc, with lr below it.  Clang has fp at the saved
+ * fp, with lr above it, and another saved register at fp - 4.
+ */
+#ifdef __clang__
+#define MCOUNT_FP_LR	4
+#else
+#define MCOUNT_FP_LR	-4
+#endif
+
 .macro mcount_adjust_addr rd, rn
 	bic	\rd, \rn, #1		@ clear the Thumb bit if present
 	sub	\rd, \rd, #MCOUNT_INSN_SIZE
@@ -206,7 +217,7 @@ ftrace_graph_call\suffix:
 .endm
 
 .macro __ftrace_graph_caller
-	sub	r0, fp, #4		@ &lr of instrumented routine (&parent)
+	add	r0, fp, #MCOUNT_FP_LR	@ &lr of instrumented routine (&parent)
 #ifdef CONFIG_DYNAMIC_FTRACE
 	@ called from __ftrace_caller, saved in mcount_enter
 	ldr	r1, [sp, #16]		@ instrumented routine (func)
@@ -230,18 +241,18 @@ ftrace_graph_call\suffix:
 .endm
 
 .macro mcount_get_lr reg
-	ldr	\reg, [fp, #-4]
+	ldr	\reg, [fp, #MCOUNT_FP_LR]
 .endm
 
 .macro mcount_exit
-	ldr	lr, [fp, #-4]
+	ldr	lr, [fp, #MCOUNT_FP_LR]
 	ldmia	sp!, {r0-r3, pc}
 .endm
 
 ENTRY(mcount)
 #ifdef CONFIG_DYNAMIC_FTRACE
 	stmdb	sp!, {lr}
-	ldr	lr, [fp, #-4]
+	ldr	lr, [fp, #MCOUNT_FP_LR]
 	ldmia	sp!, {pc}
 #else
 	__mcount _old
