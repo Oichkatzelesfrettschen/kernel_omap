@@ -377,6 +377,9 @@ ENDPROC(secondary_startup)
 ENTRY(__secondary_switched)
 	ldr	sp, [r7, #4]			@ get secondary_data.stack
 	mov	fp, #0
+	mov	lr, #0				@ lr holds the physical __enable_mmu
+						@ address, which the frame record of
+						@ secondary_start_kernel would save
 	b	secondary_start_kernel
 ENDPROC(__secondary_switched)
 
