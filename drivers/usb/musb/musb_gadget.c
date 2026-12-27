@@ -722,7 +722,16 @@ static void rxstate(struct musb *musb, struct musb_request *req)
 
 		if (request->actual < request->length) {
 #ifdef CONFIG_USB_INVENTRA_DMA
-			if (is_buffer_mapped(req)) {
+			/* A mode 0 transfer moves one packet for a DMA program
+			 * and a DMA interrupt. Measured on tuna at full speed,
+			 * 64-byte packets then arrive about two per frame
+			 * (128 KB/s); hypothesis: the single-buffered FIFO NAKs
+			 * until the DMA completes. PIO reads the packet in the
+			 * endpoint interrupt itself.
+			 */
+			if (is_buffer_mapped(req) &&
+			    (use_mode_1 || !musb_fs_rx_pio ||
+			     musb_ep->packet_sz >= 512)) {
 				struct dma_controller	*c;
 				struct dma_channel	*channel;
 				int			use_dma = 0;
